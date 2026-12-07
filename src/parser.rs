@@ -2482,7 +2482,8 @@ impl DocParser<'_> {
             }
             let name_matches = match &method.key {
               PropertyKey::StaticIdentifier(key) => key.name == prop_name,
-              PropertyKey::StaticStringLiteral(key) | PropertyKey::StringLiteral(key) => key.value == prop_name,
+              PropertyKey::StaticStringLiteral(key)
+              | PropertyKey::StringLiteral(key) => key.value == prop_name,
               _ => false,
             };
             if !name_matches {
@@ -2663,7 +2664,7 @@ fn object_lit_members<'a>(
   fn prop_name(key: &PropertyKey) -> Option<String> {
     match key {
       PropertyKey::StaticIdentifier(ident) => Some(ident.name.to_string()),
-      PropertyKey::StringLiteral(str_) => {
+      PropertyKey::StaticStringLiteral(str_) => {
         Some(str_.value.to_str_lossy().into_owned())
       }
       _ => None,
@@ -2677,7 +2678,7 @@ fn object_lit_members<'a>(
       let ObjectPropertyKind::ObjectProperty(prop) = obj_prop else {
         return None;
       };
-      if prop.kind != PropertyKind::Init || prop.computed {
+      if prop.kind != PropertyKind::Init || prop.key.is_computed() {
         return None;
       }
       let member = match &prop.value {

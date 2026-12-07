@@ -93,8 +93,12 @@ pub fn property_key_name(key: &deno_ast::oxc::ast::ast::PropertyKey) -> String {
     PropertyKey::StaticIdentifier(ident) => ident.name.to_string(),
     // Computed keys that are identifiers (e.g., `[pc]`)
     PropertyKey::Identifier(ident) => ident.name.to_string(),
-    PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => s.value.to_string_lossy(),
-    PropertyKey::StaticNumericLiteral(n) | PropertyKey::NumericLiteral(n) => n.value.to_string(),
+    PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => {
+      s.value.to_string_lossy()
+    }
+    PropertyKey::StaticNumericLiteral(n) | PropertyKey::NumericLiteral(n) => {
+      n.value.to_string()
+    }
     _ => "[UNSUPPORTED]".to_string(),
   }
 }
