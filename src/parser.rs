@@ -2482,7 +2482,7 @@ impl DocParser<'_> {
             }
             let name_matches = match &method.key {
               PropertyKey::StaticIdentifier(key) => key.name == prop_name,
-              PropertyKey::StringLiteral(key) => key.value == prop_name,
+              PropertyKey::StaticStringLiteral(key) | PropertyKey::StringLiteral(key) => key.value == prop_name,
               _ => false,
             };
             if !name_matches {

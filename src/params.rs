@@ -420,9 +420,9 @@ pub fn prop_name_to_string(
 ) -> String {
   match prop_key {
     PropertyKey::StaticIdentifier(ident) => ident.name.to_string(),
-    PropertyKey::StringLiteral(str_) => str_.value.to_string_lossy(),
-    PropertyKey::NumericLiteral(num) => num.value.to_string(),
-    PropertyKey::BigIntLiteral(num) => num
+    PropertyKey::StaticStringLiteral(str_) | PropertyKey::StringLiteral(str_) => str_.value.to_string_lossy(),
+    PropertyKey::StaticNumericLiteral(num) | PropertyKey::NumericLiteral(num) => num.value.to_string(),
+    PropertyKey::StaticBigIntLiteral(num) | PropertyKey::BigIntLiteral(num) => num
       .raw
       .as_ref()
       .map(|r| r.as_str().to_string())

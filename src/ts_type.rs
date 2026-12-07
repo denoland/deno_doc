@@ -462,7 +462,7 @@ impl TsTypeDef {
             kind: MethodKind::from(ts_method_sig.kind),
             location,
             params,
-            computed: ts_method_sig.computed,
+            computed: ts_method_sig.key.is_computed(),
             optional: ts_method_sig.optional,
             return_type: maybe_return_type,
             type_params,
@@ -493,7 +493,7 @@ impl TsTypeDef {
             params: vec![],
             ts_type,
             readonly: ts_prop_sig.readonly,
-            computed: ts_prop_sig.computed,
+            computed: ts_prop_sig.key.is_computed(),
             optional: ts_prop_sig.optional,
             type_params,
           };

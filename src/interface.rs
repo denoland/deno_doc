@@ -93,8 +93,8 @@ pub fn property_key_name(key: &deno_ast::oxc::ast::ast::PropertyKey) -> String {
     PropertyKey::StaticIdentifier(ident) => ident.name.to_string(),
     // Computed keys that are identifiers (e.g., `[pc]`)
     PropertyKey::Identifier(ident) => ident.name.to_string(),
-    PropertyKey::StringLiteral(s) => s.value.to_string_lossy(),
-    PropertyKey::NumericLiteral(n) => n.value.to_string(),
+    PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => s.value.to_string_lossy(),
+    PropertyKey::StaticNumericLiteral(n) | PropertyKey::NumericLiteral(n) => n.value.to_string(),
     _ => "[UNSUPPORTED]".to_string(),
   }
 }
@@ -136,7 +136,7 @@ pub fn get_doc_for_ts_interface_decl(
             kind: MethodKind::from(ts_method_sig.kind),
             js_doc: method_js_doc,
             location: get_location(module_info, ts_method_sig.span.start),
-            computed: ts_method_sig.computed,
+            computed: ts_method_sig.key.is_computed(),
             optional: ts_method_sig.optional,
             params,
             return_type: maybe_return_type,
@@ -165,7 +165,7 @@ pub fn get_doc_for_ts_interface_decl(
             params: vec![],
             ts_type,
             readonly: ts_prop_sig.readonly,
-            computed: ts_prop_sig.computed,
+            computed: ts_prop_sig.key.is_computed(),
             optional: ts_prop_sig.optional,
             type_params,
           };
