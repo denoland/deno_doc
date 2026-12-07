@@ -438,8 +438,11 @@ impl TsTypeDef {
         TSSignature::TSMethodSignature(ts_method_sig) => {
           let js_doc = js_doc_for_range(module_info, ts_method_sig.span)
             .unwrap_or_default();
-          let params =
-            formal_params_to_param_defs(module_info, &ts_method_sig.params);
+          let params = formal_params_to_param_defs(
+            module_info,
+            ts_method_sig.this_param.as_deref(),
+            &ts_method_sig.params,
+          );
 
           let maybe_return_type = ts_method_sig
             .return_type
@@ -502,8 +505,11 @@ impl TsTypeDef {
         TSSignature::TSCallSignatureDeclaration(ts_call_sig) => {
           let js_doc =
             js_doc_for_range(module_info, ts_call_sig.span).unwrap_or_default();
-          let params =
-            formal_params_to_param_defs(module_info, &ts_call_sig.params);
+          let params = formal_params_to_param_defs(
+            module_info,
+            ts_call_sig.this_param.as_deref(),
+            &ts_call_sig.params,
+          );
 
           let ts_type = ts_call_sig
             .return_type
@@ -564,8 +570,11 @@ impl TsTypeDef {
         TSSignature::TSConstructSignatureDeclaration(ts_construct_sig) => {
           let js_doc = js_doc_for_range(module_info, ts_construct_sig.span)
             .unwrap_or_default();
-          let params =
-            formal_params_to_param_defs(module_info, &ts_construct_sig.params);
+          let params = formal_params_to_param_defs(
+            module_info,
+            None,
+            &ts_construct_sig.params,
+          );
 
           let type_params = maybe_type_param_decl_to_type_param_defs(
             module_info,
@@ -668,7 +677,11 @@ impl TsTypeDef {
     module_info: &EsModuleInfo,
     ts_fn_type: &TSFunctionType,
   ) -> Self {
-    let params = formal_params_to_param_defs(module_info, &ts_fn_type.params);
+    let params = formal_params_to_param_defs(
+      module_info,
+      ts_fn_type.this_param.as_deref(),
+      &ts_fn_type.params,
+    );
 
     let type_params = maybe_type_param_decl_to_type_param_defs(
       module_info,
@@ -695,7 +708,8 @@ impl TsTypeDef {
     module_info: &EsModuleInfo,
     ctor_type: &TSConstructorType,
   ) -> Self {
-    let params = formal_params_to_param_defs(module_info, &ctor_type.params);
+    let params =
+      formal_params_to_param_defs(module_info, None, &ctor_type.params);
 
     let type_params = maybe_type_param_decl_to_type_param_defs(
       module_info,
@@ -963,179 +977,201 @@ fn is_infer_type_param(
     .is_some_and(|text| text.trim_end().ends_with("infer"))
 }
 
+/// Finds the declaration owning the type parameter whose name is at
+/// `type_param_span`: a module-level function, class, interface or type alias
+/// (also inside a namespace), or a method of a class or interface.
 fn type_param_declaring_info(
   module_info: &EsModuleInfo,
   type_param_span: Span,
 ) -> Option<(Option<String>, Option<TypeParamDeclaringKind>)> {
-  for stmt in module_info.statements() {
-    let info = match stmt {
-      Statement::FunctionDeclaration(function) => {
-        function_type_param_declaring_info(
-          function,
-          type_param_span,
-          TypeParamDeclaringKind::Function,
-        )
-      }
-      Statement::ClassDeclaration(class) => class_type_param_declaring_info(
-        class,
-        type_param_span,
-        TypeParamDeclaringKind::Class,
-      ),
-      Statement::TSInterfaceDeclaration(interface_decl) => {
-        named_type_param_declaring_info(
-          &interface_decl.id.name,
-          interface_decl.type_parameters.as_deref(),
-          type_param_span,
-          TypeParamDeclaringKind::Interface,
-        )
-      }
-      Statement::TSTypeAliasDeclaration(type_alias) => {
-        named_type_param_declaring_info(
-          &type_alias.id.name,
-          type_alias.type_parameters.as_deref(),
-          type_param_span,
-          TypeParamDeclaringKind::TypeAlias,
-        )
-      }
-      Statement::ExportDeclaration(export) => {
-        declaration_type_param_declaring_info(
-          &export.declaration,
-          type_param_span,
-        )
-      }
-      Statement::ExportDefaultDeclaration(export) => {
-        export_default_type_param_declaring_info(export, type_param_span)
-      }
-      _ => None,
-    };
-    if info.is_some() {
-      return info;
-    }
-  }
-  None
+  statements_type_param_origin(module_info.statements(), type_param_span)
+    .map(|(name, kind)| (Some(name), Some(kind)))
 }
 
-fn declaration_type_param_declaring_info(
+fn statements_type_param_origin(
+  statements: &[Statement],
+  type_param_span: Span,
+) -> Option<(String, TypeParamDeclaringKind)> {
+  statements.iter().find_map(|stmt| match stmt {
+    Statement::ExportDeclaration(export) => {
+      declaration_type_param_origin(&export.declaration, type_param_span)
+    }
+    Statement::ExportDefaultDeclaration(export) => {
+      export_default_type_param_origin(export, type_param_span)
+    }
+    stmt => stmt.as_declaration().and_then(|declaration| {
+      declaration_type_param_origin(declaration, type_param_span)
+    }),
+  })
+}
+
+fn declaration_type_param_origin(
   declaration: &Declaration,
   type_param_span: Span,
-) -> Option<(Option<String>, Option<TypeParamDeclaringKind>)> {
+) -> Option<(String, TypeParamDeclaringKind)> {
   match declaration {
     Declaration::FunctionDeclaration(function) => {
-      function_type_param_declaring_info(
-        function,
-        type_param_span,
-        TypeParamDeclaringKind::Function,
-      )
+      declares_type_param(function.type_parameters.as_deref(), type_param_span)
+        .then(|| {
+          (
+            function
+              .id
+              .as_ref()
+              .map(|id| id.name.to_string())
+              .unwrap_or_else(|| "default".to_string()),
+            TypeParamDeclaringKind::Function,
+          )
+        })
     }
-    Declaration::ClassDeclaration(class) => class_type_param_declaring_info(
+    Declaration::ClassDeclaration(class) => class_type_param_origin(
       class,
+      class
+        .id
+        .as_ref()
+        .map(|id| id.name.as_str())
+        .unwrap_or("default"),
       type_param_span,
-      TypeParamDeclaringKind::Class,
     ),
     Declaration::TSInterfaceDeclaration(interface_decl) => {
-      named_type_param_declaring_info(
-        &interface_decl.id.name,
-        interface_decl.type_parameters.as_deref(),
-        type_param_span,
-        TypeParamDeclaringKind::Interface,
-      )
+      interface_type_param_origin(interface_decl, type_param_span)
     }
-    Declaration::TSTypeAliasDeclaration(type_alias) => {
-      named_type_param_declaring_info(
-        &type_alias.id.name,
-        type_alias.type_parameters.as_deref(),
-        type_param_span,
+    Declaration::TSTypeAliasDeclaration(type_alias) => declares_type_param(
+      type_alias.type_parameters.as_deref(),
+      type_param_span,
+    )
+    .then(|| {
+      (
+        type_alias.id.name.to_string(),
         TypeParamDeclaringKind::TypeAlias,
       )
-    }
+    }),
+    Declaration::TSNamespaceDeclaration(namespace) => match &namespace.body {
+      TSNamespaceDeclarationBody::TSModuleBlock(block) => {
+        statements_type_param_origin(&block.body, type_param_span)
+      }
+      TSNamespaceDeclarationBody::TSNamespaceDeclaration(_) => None,
+    },
     _ => None,
   }
 }
 
-fn export_default_type_param_declaring_info(
+fn export_default_type_param_origin(
   export: &ExportDefaultDeclaration,
   type_param_span: Span,
-) -> Option<(Option<String>, Option<TypeParamDeclaringKind>)> {
+) -> Option<(String, TypeParamDeclaringKind)> {
   match &export.declaration {
     ExportDefaultDeclarationKind::FunctionDeclaration(function) => {
-      function_type_param_declaring_info(
-        function,
-        type_param_span,
-        TypeParamDeclaringKind::Function,
-      )
+      declares_type_param(function.type_parameters.as_deref(), type_param_span)
+        .then(|| {
+          (
+            function
+              .id
+              .as_ref()
+              .map(|id| id.name.to_string())
+              .unwrap_or_else(|| "default".to_string()),
+            TypeParamDeclaringKind::Function,
+          )
+        })
     }
     ExportDefaultDeclarationKind::ClassDeclaration(class) => {
-      class_type_param_declaring_info(
+      class_type_param_origin(
         class,
+        class
+          .id
+          .as_ref()
+          .map(|id| id.name.as_str())
+          .unwrap_or("default"),
         type_param_span,
-        TypeParamDeclaringKind::Class,
       )
     }
     ExportDefaultDeclarationKind::TSInterfaceDeclaration(interface_decl) => {
-      named_type_param_declaring_info(
-        &interface_decl.id.name,
-        interface_decl.type_parameters.as_deref(),
-        type_param_span,
-        TypeParamDeclaringKind::Interface,
-      )
+      interface_type_param_origin(interface_decl, type_param_span)
     }
     _ => None,
   }
 }
 
-fn function_type_param_declaring_info(
-  function: &Function,
-  type_param_span: Span,
-  kind: TypeParamDeclaringKind,
-) -> Option<(Option<String>, Option<TypeParamDeclaringKind>)> {
-  named_type_param_declaring_info(
-    function
-      .id
-      .as_ref()
-      .map(|id| id.name.as_str())
-      .unwrap_or("default"),
-    function.type_parameters.as_deref(),
-    type_param_span,
-    kind,
-  )
-}
-
-fn class_type_param_declaring_info(
+fn class_type_param_origin(
   class: &Class,
+  class_name: &str,
   type_param_span: Span,
-  kind: TypeParamDeclaringKind,
-) -> Option<(Option<String>, Option<TypeParamDeclaringKind>)> {
-  named_type_param_declaring_info(
-    class
-      .id
-      .as_ref()
-      .map(|id| id.name.as_str())
-      .unwrap_or("default"),
-    class.type_parameters.as_deref(),
-    type_param_span,
-    kind,
-  )
-}
-
-fn named_type_param_declaring_info(
-  declaring_name: &str,
-  type_parameters: Option<&TSTypeParameterDeclaration>,
-  type_param_span: Span,
-  kind: TypeParamDeclaringKind,
-) -> Option<(Option<String>, Option<TypeParamDeclaringKind>)> {
-  if type_parameters?
-    .params
-    .iter()
-    .any(|param| span_contains(param.span, type_param_span))
-  {
-    Some((Some(declaring_name.to_string()), Some(kind)))
-  } else {
-    None
+) -> Option<(String, TypeParamDeclaringKind)> {
+  if declares_type_param(class.type_parameters.as_deref(), type_param_span) {
+    return Some((class_name.to_string(), TypeParamDeclaringKind::Class));
   }
+  class.body.body.iter().find_map(|member| match member {
+    ClassElement::MethodDefinition(method)
+      if !method.key.is_private_identifier()
+        && declares_type_param(
+          method.value.type_parameters.as_deref(),
+          type_param_span,
+        ) =>
+    {
+      let name = match &method.key {
+        PropertyKey::StaticIdentifier(ident) => ident.name.to_string(),
+        PropertyKey::StaticStringLiteral(str_) => str_.value.to_string_lossy(),
+        PropertyKey::StaticNumericLiteral(num) => num.value.to_string(),
+        PropertyKey::StaticBigIntLiteral(num) => num.value.to_string(),
+        _ => "[computed]".to_string(),
+      };
+      Some((name, TypeParamDeclaringKind::Method))
+    }
+    _ => None,
+  })
 }
 
-fn span_contains(container: Span, span: Span) -> bool {
-  container.start <= span.start && span.end <= container.end
+fn interface_type_param_origin(
+  interface_decl: &TSInterfaceDeclaration,
+  type_param_span: Span,
+) -> Option<(String, TypeParamDeclaringKind)> {
+  if declares_type_param(
+    interface_decl.type_parameters.as_deref(),
+    type_param_span,
+  ) {
+    return Some((
+      interface_decl.id.name.to_string(),
+      TypeParamDeclaringKind::Interface,
+    ));
+  }
+  interface_decl.body.body.iter().find_map(|member| {
+    let (type_params, name) = match member {
+      TSSignature::TSMethodSignature(method) => (
+        method.type_parameters.as_deref(),
+        // as swc, which only named methods with an identifier key
+        match &method.key {
+          PropertyKey::StaticIdentifier(ident) if !method.key.is_computed() => {
+            ident.name.to_string()
+          }
+          _ => "[computed]".to_string(),
+        },
+      ),
+      TSSignature::TSConstructSignatureDeclaration(ctor) => {
+        (ctor.type_parameters.as_deref(), "new".to_string())
+      }
+      TSSignature::TSCallSignatureDeclaration(call) => {
+        (call.type_parameters.as_deref(), "call".to_string())
+      }
+      _ => return None,
+    };
+    declares_type_param(type_params, type_param_span)
+      .then_some((name, TypeParamDeclaringKind::Method))
+  })
+}
+
+/// Whether `type_params` declares the type parameter whose name is at
+/// `type_param_span`. Only its name counts: a type parameter declared within
+/// another's constraint or default, such as a mapped type's key, belongs to
+/// no declaration.
+fn declares_type_param(
+  type_params: Option<&TSTypeParameterDeclaration>,
+  type_param_span: Span,
+) -> bool {
+  type_params.is_some_and(|type_params| {
+    type_params
+      .params
+      .iter()
+      .any(|param| param.name.span == type_param_span)
+  })
 }
 
 fn ts_tuple_element_to_ts_type_def(
@@ -1311,7 +1347,7 @@ impl TsFnOrConstructorDef {
     module_info: &EsModuleInfo,
     expr: &ArrowFunctionExpression,
   ) -> Self {
-    let params = formal_params_to_param_defs(module_info, &expr.params);
+    let params = formal_params_to_param_defs(module_info, None, &expr.params);
     let ts_type = expr
       .return_type
       .as_deref()
@@ -1333,7 +1369,11 @@ impl TsFnOrConstructorDef {
   }
 
   fn fn_expr(module_info: &EsModuleInfo, expr: &Function) -> Self {
-    let params = formal_params_to_param_defs(module_info, &expr.params);
+    let params = formal_params_to_param_defs(
+      module_info,
+      expr.this_param.as_deref(),
+      &expr.params,
+    );
     let ts_type = expr
       .return_type
       .as_deref()
@@ -2418,7 +2458,11 @@ fn infer_ts_type_from_obj_inner(
           let computed = prop.key.static_name().is_none();
           let params = if let Expression::FunctionExpression(func) = &prop.value
           {
-            formal_params_to_param_defs(module_info, &func.params)
+            formal_params_to_param_defs(
+              module_info,
+              func.this_param.as_deref(),
+              &func.params,
+            )
           } else {
             vec![]
           };
@@ -2437,7 +2481,11 @@ fn infer_ts_type_from_obj_inner(
           let name = prop_name_to_string(module_info, &prop.key);
           let computed = prop.key.static_name().is_none();
           if let Expression::FunctionExpression(func) = &prop.value {
-            let params = formal_params_to_param_defs(module_info, &func.params);
+            let params = formal_params_to_param_defs(
+              module_info,
+              func.this_param.as_deref(),
+              &func.params,
+            );
             let return_type = func.return_type.as_ref().map(|type_ann| {
               TsTypeDef::new(module_info, &type_ann.type_annotation)
             });

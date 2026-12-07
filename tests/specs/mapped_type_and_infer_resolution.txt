@@ -1,0 +1,540 @@
+# mod.ts
+/** A mapped type. */
+export type R<T> = { [K in keyof T]-?: T[K] };
+/** A mapped type in a type parameter default. */
+export type M<T, U, Z = { [K in keyof T & keyof U]: [T[K], U[K]] }> = Z;
+/** A conditional type with infer. */
+export type Awaited2<T> = T extends Promise<infer V> ? V : never;
+/** A mapped type with key remapping. */
+export type Getters<T> = {
+  [K in keyof T as Exclude<K, "a">]: () => T[K];
+};
+/** An interface with a mapped type property. */
+export interface I<T> {
+  /** A property. */
+  p: { [K in keyof T]: K };
+}
+
+# output.txt
+Defined in file:///mod.ts:11:1
+
+interface I<T>
+  An interface with a mapped type property.
+
+  p: [K in keyof T]: K
+    A property.
+
+Defined in file:///mod.ts:5:1
+
+type Awaited2<T> = T extends Promise<infer V> ? V : never
+  A conditional type with infer.
+
+Defined in file:///mod.ts:7:1
+
+type Getters<T> = [K in keyof T as Exclude<K, "a">]: () => T[K]
+  A mapped type with key remapping.
+
+Defined in file:///mod.ts:3:1
+
+type M<T, U, Z = [K in keyof T & keyof U]: [T[K], U[K]]> = Z
+  A mapped type in a type parameter default.
+
+Defined in file:///mod.ts:1:1
+
+type R<T> = [K in keyof T]-?: T[K]
+  A mapped type.
+
+
+# output.json
+{
+  "symbols": [
+    {
+      "name": "R",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 1,
+            "col": 0,
+            "byteIndex": 22
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A mapped type."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "kind": "mapped",
+              "value": {
+                "typeParam": {
+                  "name": "K",
+                  "constraint": {
+                    "kind": "typeOperator",
+                    "value": {
+                      "operator": "keyof",
+                      "tsType": {
+                        "repr": "T",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeName": "T",
+                          "resolution": {
+                            "kind": "typeParam",
+                            "declaringName": "R",
+                            "declaringKind": "typeAlias"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "optional": "-",
+                "tsType": {
+                  "kind": "indexedAccess",
+                  "value": {
+                    "objType": {
+                      "repr": "T",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "T",
+                        "resolution": {
+                          "kind": "typeParam",
+                          "declaringName": "R",
+                          "declaringKind": "typeAlias"
+                        }
+                      }
+                    },
+                    "indexType": {
+                      "repr": "K",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "K",
+                        "resolution": {
+                          "kind": "typeParam"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "typeParams": [
+              {
+                "name": "T"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "M",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 3,
+            "col": 0,
+            "byteIndex": 119
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A mapped type in a type parameter default."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "repr": "Z",
+              "kind": "typeRef",
+              "value": {
+                "typeName": "Z",
+                "resolution": {
+                  "kind": "typeParam",
+                  "declaringName": "M",
+                  "declaringKind": "typeAlias"
+                }
+              }
+            },
+            "typeParams": [
+              {
+                "name": "T"
+              },
+              {
+                "name": "U"
+              },
+              {
+                "name": "Z",
+                "default": {
+                  "kind": "mapped",
+                  "value": {
+                    "typeParam": {
+                      "name": "K",
+                      "constraint": {
+                        "kind": "intersection",
+                        "value": [
+                          {
+                            "kind": "typeOperator",
+                            "value": {
+                              "operator": "keyof",
+                              "tsType": {
+                                "repr": "T",
+                                "kind": "typeRef",
+                                "value": {
+                                  "typeName": "T",
+                                  "resolution": {
+                                    "kind": "typeParam",
+                                    "declaringName": "M",
+                                    "declaringKind": "typeAlias"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "kind": "typeOperator",
+                            "value": {
+                              "operator": "keyof",
+                              "tsType": {
+                                "repr": "U",
+                                "kind": "typeRef",
+                                "value": {
+                                  "typeName": "U",
+                                  "resolution": {
+                                    "kind": "typeParam",
+                                    "declaringName": "M",
+                                    "declaringKind": "typeAlias"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "tsType": {
+                      "kind": "tuple",
+                      "value": [
+                        {
+                          "kind": "indexedAccess",
+                          "value": {
+                            "objType": {
+                              "repr": "T",
+                              "kind": "typeRef",
+                              "value": {
+                                "typeName": "T",
+                                "resolution": {
+                                  "kind": "typeParam",
+                                  "declaringName": "M",
+                                  "declaringKind": "typeAlias"
+                                }
+                              }
+                            },
+                            "indexType": {
+                              "repr": "K",
+                              "kind": "typeRef",
+                              "value": {
+                                "typeName": "K",
+                                "resolution": {
+                                  "kind": "typeParam"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "kind": "indexedAccess",
+                          "value": {
+                            "objType": {
+                              "repr": "U",
+                              "kind": "typeRef",
+                              "value": {
+                                "typeName": "U",
+                                "resolution": {
+                                  "kind": "typeParam",
+                                  "declaringName": "M",
+                                  "declaringKind": "typeAlias"
+                                }
+                              }
+                            },
+                            "indexType": {
+                              "repr": "K",
+                              "kind": "typeRef",
+                              "value": {
+                                "typeName": "K",
+                                "resolution": {
+                                  "kind": "typeParam"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Awaited2",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 5,
+            "col": 0,
+            "byteIndex": 230
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A conditional type with infer."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "kind": "conditional",
+              "value": {
+                "checkType": {
+                  "repr": "T",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "T",
+                    "resolution": {
+                      "kind": "typeParam",
+                      "declaringName": "Awaited2",
+                      "declaringKind": "typeAlias"
+                    }
+                  }
+                },
+                "extendsType": {
+                  "repr": "Promise",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeParams": [
+                      {
+                        "kind": "infer",
+                        "value": {
+                          "typeParam": {
+                            "name": "V"
+                          }
+                        }
+                      }
+                    ],
+                    "typeName": "Promise"
+                  }
+                },
+                "trueType": {
+                  "repr": "V",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "V"
+                  }
+                },
+                "falseType": {
+                  "repr": "never",
+                  "kind": "keyword",
+                  "value": "never"
+                }
+              }
+            },
+            "typeParams": [
+              {
+                "name": "T"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Getters",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 7,
+            "col": 0,
+            "byteIndex": 337
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A mapped type with key remapping."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "kind": "mapped",
+              "value": {
+                "typeParam": {
+                  "name": "K",
+                  "constraint": {
+                    "kind": "typeOperator",
+                    "value": {
+                      "operator": "keyof",
+                      "tsType": {
+                        "repr": "T",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeName": "T",
+                          "resolution": {
+                            "kind": "typeParam",
+                            "declaringName": "Getters",
+                            "declaringKind": "typeAlias"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "nameType": {
+                  "repr": "Exclude",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeParams": [
+                      {
+                        "repr": "K",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeName": "K",
+                          "resolution": {
+                            "kind": "typeParam"
+                          }
+                        }
+                      },
+                      {
+                        "repr": "a",
+                        "kind": "literal",
+                        "value": {
+                          "kind": "string",
+                          "string": "a"
+                        }
+                      }
+                    ],
+                    "typeName": "Exclude"
+                  }
+                },
+                "tsType": {
+                  "kind": "fnOrConstructor",
+                  "value": {
+                    "constructor": false,
+                    "tsType": {
+                      "kind": "indexedAccess",
+                      "value": {
+                        "objType": {
+                          "repr": "T",
+                          "kind": "typeRef",
+                          "value": {
+                            "typeName": "T",
+                            "resolution": {
+                              "kind": "typeParam",
+                              "declaringName": "Getters",
+                              "declaringKind": "typeAlias"
+                            }
+                          }
+                        },
+                        "indexType": {
+                          "repr": "K",
+                          "kind": "typeRef",
+                          "value": {
+                            "typeName": "K",
+                            "resolution": {
+                              "kind": "typeParam"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "params": []
+                  }
+                }
+              }
+            },
+            "typeParams": [
+              {
+                "name": "T"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "I",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 11,
+            "col": 0,
+            "byteIndex": 465
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "An interface with a mapped type property."
+          },
+          "kind": "interface",
+          "def": {
+            "properties": [
+              {
+                "name": "p",
+                "jsDoc": {
+                  "doc": "A property."
+                },
+                "location": {
+                  "filename": "file:///mod.ts",
+                  "line": 13,
+                  "col": 2,
+                  "byteIndex": 512
+                },
+                "tsType": {
+                  "kind": "mapped",
+                  "value": {
+                    "typeParam": {
+                      "name": "K",
+                      "constraint": {
+                        "kind": "typeOperator",
+                        "value": {
+                          "operator": "keyof",
+                          "tsType": {
+                            "repr": "T",
+                            "kind": "typeRef",
+                            "value": {
+                              "typeName": "T",
+                              "resolution": {
+                                "kind": "typeParam",
+                                "declaringName": "I",
+                                "declaringKind": "interface"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "tsType": {
+                      "repr": "K",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "K",
+                        "resolution": {
+                          "kind": "typeParam"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "typeParams": [
+              {
+                "name": "T"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

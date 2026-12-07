@@ -50,34 +50,24 @@ pub fn expr_to_name(expr: &Expression) -> String {
     Expression::Identifier(ident) => ident.name.to_string(),
     Expression::StaticMemberExpression(member_expr) => {
       let left = expr_to_name(&member_expr.object);
-      let right = format!(".{}", member_expr.property.name);
-      format!("[{}{}]", left, right)
+      format!("[{}.{}]", left, member_expr.property.name)
     }
-    Expression::ComputedMemberExpression(_)
-    | Expression::PrivateFieldExpression(_) => "[UNSUPPORTED]".to_string(),
+    Expression::ComputedMemberExpression(member_expr) => {
+      format!("[{}[UNSUPPORTED]]", expr_to_name(&member_expr.object))
+    }
+    Expression::PrivateFieldExpression(member_expr) => {
+      format!("[{}[UNSUPPORTED]]", expr_to_name(&member_expr.object))
+    }
     Expression::StringLiteral(str_) => str_.value.to_string_lossy(),
     Expression::BooleanLiteral(bool_) => {
       if bool_.value { "true" } else { "false" }.to_string()
     }
     Expression::NullLiteral(_) => "null".to_string(),
     Expression::NumericLiteral(num) => num.value.to_string(),
-    Expression::BigIntLiteral(num) => num
-      .raw
-      .as_ref()
-      .map(|r| r.as_str().to_string())
-      .unwrap_or_default(),
+    // the value, without the `n` suffix
+    Expression::BigIntLiteral(num) => num.value.to_string(),
     Expression::RegExpLiteral(regex) => {
       format!("/{}/", regex.regex.pattern.text)
-    }
-    Expression::TemplateLiteral(tpl) => {
-      let mut result = String::new();
-      for (i, quasi) in tpl.quasis.iter().enumerate() {
-        result.push_str(quasi.value.raw.as_str());
-        if i < tpl.expressions.len() {
-          result.push_str(&expr_to_name(&tpl.expressions[i]));
-        }
-      }
-      result
     }
     _ => "[UNSUPPORTED]".to_string(),
   }
@@ -120,8 +110,11 @@ pub fn get_doc_for_ts_interface_decl(
         if let Some(method_js_doc) =
           js_doc_for_range(module_info, ts_method_sig.span)
         {
-          let params =
-            formal_params_to_param_defs(module_info, &ts_method_sig.params);
+          let params = formal_params_to_param_defs(
+            module_info,
+            ts_method_sig.this_param.as_deref(),
+            &ts_method_sig.params,
+          );
 
           let name = property_key_name(&ts_method_sig.key);
 
@@ -180,8 +173,11 @@ pub fn get_doc_for_ts_interface_decl(
         if let Some(call_sig_js_doc) =
           js_doc_for_range(module_info, ts_call_sig.span)
         {
-          let params =
-            formal_params_to_param_defs(module_info, &ts_call_sig.params);
+          let params = formal_params_to_param_defs(
+            module_info,
+            ts_call_sig.this_param.as_deref(),
+            &ts_call_sig.params,
+          );
 
           let ts_type = ts_call_sig.return_type.as_ref().map(|type_ann| {
             TsTypeDef::new(module_info, &type_ann.type_annotation)
@@ -242,8 +238,11 @@ pub fn get_doc_for_ts_interface_decl(
         if let Some(js_doc) =
           js_doc_for_range(module_info, ts_construct_sig.span)
         {
-          let params =
-            formal_params_to_param_defs(module_info, &ts_construct_sig.params);
+          let params = formal_params_to_param_defs(
+            module_info,
+            None,
+            &ts_construct_sig.params,
+          );
 
           let type_params = maybe_type_param_decl_to_type_param_defs(
             module_info,

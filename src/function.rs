@@ -2,7 +2,6 @@
 
 use crate::ParamDef;
 use crate::decorators::DecoratorDef;
-use crate::params::param_to_param_def;
 use crate::ts_type::TsTypeDef;
 use crate::ts_type_param::TsTypeParamDef;
 use crate::ts_type_param::maybe_type_param_decl_to_type_param_defs;
@@ -41,19 +40,11 @@ pub fn function_to_function_def(
   function: &Function,
   def_name: Option<String>,
 ) -> FunctionDef {
-  let mut params = function
-    .params
-    .items
-    .iter()
-    .map(|param| param_to_param_def(module_info, param))
-    .collect::<Vec<_>>();
-  if let Some(rest) = &function.params.rest {
-    params.push(crate::params::rest_element_to_param_def(
-      module_info,
-      &rest.rest,
-      rest.type_annotation.as_deref(),
-    ));
-  }
+  let params = crate::params::formal_params_to_param_defs(
+    module_info,
+    function.this_param.as_deref(),
+    &function.params,
+  );
 
   let maybe_return_type =
     match function.return_type.as_ref().map(|return_type| {
@@ -95,19 +86,12 @@ pub fn arrow_to_function_def(
   module_info: &EsModuleInfo,
   arrow: &deno_ast::oxc::ast::ast::ArrowFunctionExpression,
 ) -> FunctionDef {
-  let mut params = arrow
-    .params
-    .items
-    .iter()
-    .map(|param| param_to_param_def(module_info, param))
-    .collect::<Vec<_>>();
-  if let Some(rest) = &arrow.params.rest {
-    params.push(crate::params::rest_element_to_param_def(
-      module_info,
-      &rest.rest,
-      rest.type_annotation.as_deref(),
-    ));
-  }
+  // arrow functions can't have a `this` parameter
+  let params = crate::params::formal_params_to_param_defs(
+    module_info,
+    None,
+    &arrow.params,
+  );
 
   let maybe_return_type = match arrow.return_type.as_ref().map(|return_type| {
     TsTypeDef::new(module_info, &return_type.type_annotation)

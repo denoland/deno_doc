@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::ts_type::TsTypeDef;
 use crate::ts_type::TsTypeDefKind;
 use crate::ts_type::infer_simple_ts_type_from_init;
-use crate::util::types::VarDeclKind;
+pub use crate::util::types::VarDeclKind;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]

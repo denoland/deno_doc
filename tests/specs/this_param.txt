@@ -1,0 +1,291 @@
+# mod.ts
+/** A function type with a `this` parameter. */
+export type F = (this: Window, x: number) => void;
+/** A function with a `this` parameter. */
+export function f(this: Window, x: number): void {}
+/** An interface with a method with a `this` parameter. */
+export interface I {
+  /** A method. */
+  m(this: I, x: number): void;
+}
+/** A class with a method with a `this` parameter. */
+export class C {
+  /** A method. */
+  m(this: C, x: number): void {}
+}
+
+# output.txt
+Defined in file:///mod.ts:3:1
+
+function f(this: Window, x: number): void
+  A function with a `this` parameter.
+
+Defined in file:///mod.ts:10:1
+
+class C
+  A class with a method with a `this` parameter.
+
+  m(this: C, x: number): void
+    A method.
+
+Defined in file:///mod.ts:5:1
+
+interface I
+  An interface with a method with a `this` parameter.
+
+  m(this: I, x: number): void
+    A method.
+
+Defined in file:///mod.ts:1:1
+
+type F = (this: Window, x: number) => void
+  A function type with a `this` parameter.
+
+
+# output.json
+{
+  "symbols": [
+    {
+      "name": "F",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 1,
+            "col": 0,
+            "byteIndex": 48
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A function type with a `this` parameter."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "kind": "fnOrConstructor",
+              "value": {
+                "constructor": false,
+                "tsType": {
+                  "repr": "void",
+                  "kind": "keyword",
+                  "value": "void"
+                },
+                "params": [
+                  {
+                    "kind": "identifier",
+                    "name": "this",
+                    "optional": false,
+                    "tsType": {
+                      "repr": "Window",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "Window"
+                      }
+                    }
+                  },
+                  {
+                    "kind": "identifier",
+                    "name": "x",
+                    "optional": false,
+                    "tsType": {
+                      "repr": "number",
+                      "kind": "keyword",
+                      "value": "number"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "f",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 3,
+            "col": 0,
+            "byteIndex": 142
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A function with a `this` parameter."
+          },
+          "kind": "function",
+          "def": {
+            "params": [
+              {
+                "kind": "identifier",
+                "name": "this",
+                "optional": false,
+                "tsType": {
+                  "repr": "Window",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Window"
+                  }
+                }
+              },
+              {
+                "kind": "identifier",
+                "name": "x",
+                "optional": false,
+                "tsType": {
+                  "repr": "number",
+                  "kind": "keyword",
+                  "value": "number"
+                }
+              }
+            ],
+            "returnType": {
+              "repr": "void",
+              "kind": "keyword",
+              "value": "void"
+            },
+            "hasBody": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "I",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 5,
+            "col": 0,
+            "byteIndex": 253
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "An interface with a method with a `this` parameter."
+          },
+          "kind": "interface",
+          "def": {
+            "methods": [
+              {
+                "name": "m",
+                "jsDoc": {
+                  "doc": "A method."
+                },
+                "kind": "method",
+                "location": {
+                  "filename": "file:///mod.ts",
+                  "line": 7,
+                  "col": 2,
+                  "byteIndex": 295
+                },
+                "params": [
+                  {
+                    "kind": "identifier",
+                    "name": "this",
+                    "optional": false,
+                    "tsType": {
+                      "repr": "I",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "I",
+                        "resolution": {
+                          "kind": "local"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "kind": "identifier",
+                    "name": "x",
+                    "optional": false,
+                    "tsType": {
+                      "repr": "number",
+                      "kind": "keyword",
+                      "value": "number"
+                    }
+                  }
+                ],
+                "returnType": {
+                  "repr": "void",
+                  "kind": "keyword",
+                  "value": "void"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "C",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 10,
+            "col": 0,
+            "byteIndex": 380
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A class with a method with a `this` parameter."
+          },
+          "kind": "class",
+          "def": {
+            "methods": [
+              {
+                "jsDoc": {
+                  "doc": "A method."
+                },
+                "name": "m",
+                "kind": "method",
+                "functionDef": {
+                  "params": [
+                    {
+                      "kind": "identifier",
+                      "name": "this",
+                      "optional": false,
+                      "tsType": {
+                        "repr": "C",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeName": "C",
+                          "resolution": {
+                            "kind": "local"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "kind": "identifier",
+                      "name": "x",
+                      "optional": false,
+                      "tsType": {
+                        "repr": "number",
+                        "kind": "keyword",
+                        "value": "number"
+                      }
+                    }
+                  ],
+                  "returnType": {
+                    "repr": "void",
+                    "kind": "keyword",
+                    "value": "void"
+                  },
+                  "hasBody": true
+                },
+                "location": {
+                  "filename": "file:///mod.ts",
+                  "line": 12,
+                  "col": 2,
+                  "byteIndex": 418
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

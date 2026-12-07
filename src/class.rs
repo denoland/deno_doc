@@ -32,8 +32,8 @@ use crate::ts_type_param::maybe_type_param_decl_to_type_param_defs;
 use crate::util::ast::get_location;
 use crate::util::ast::is_false;
 use crate::util::ast::js_doc_for_range;
-use crate::util::types::Accessibility;
-use crate::util::types::MethodKind;
+pub use crate::util::types::Accessibility;
+pub use crate::util::types::MethodKind;
 use crate::util::types::VarDeclKind;
 use crate::variable::VariableDef;
 

@@ -562,7 +562,7 @@ impl<'a> DocParser<'a> {
             use deno_graph::symbols::DefinitionKind;
             match first_def.kind {
               DefinitionKind::ExportStar(file_dep) => {
-                let def_location = definition_location(first_def);
+                let def_location = export_star_definition_location(first_def);
                 let specifier = self.resolve_dependency(
                   &file_dep.specifier,
                   first_def.module.specifier(),
@@ -2754,6 +2754,44 @@ fn module_has_import(module_info: &EsModuleInfo) -> bool {
       Statement::ImportDeclaration(_) | Statement::TSImportEqualsDeclaration(_)
     )
   })
+}
+
+/// The location of an `export * as ns` definition. deno_graph starts it at
+/// the `*`, as swc's span of the namespace specifier did, but for a type-only
+/// `export type * as ns` swc's span started at the `type` keyword.
+fn export_star_definition_location(
+  definition: &deno_graph::symbols::Definition,
+) -> Location {
+  let mut start = definition.range().start;
+  if let ModuleInfoRef::Esm(esm) = definition.module
+    && let Some(export_all) =
+      esm.statements().iter().find_map(|stmt| match stmt {
+        Statement::ExportAllDeclaration(n)
+          if n.span.contains_inclusive(*definition.range()) =>
+        {
+          Some(n)
+        }
+        _ => None,
+      })
+    && export_all.export_kind.is_type()
+    && let Some(offset) = esm
+      .source_text()
+      .get(export_all.span.start as usize..start as usize)
+      .and_then(|text| text.strip_prefix("export"))
+      .and_then(|rest| {
+        let keyword_offset = rest.len() - rest.trim_start().len();
+        rest[keyword_offset..]
+          .starts_with("type")
+          .then_some("export".len() + keyword_offset)
+      })
+  {
+    start = export_all.span.start + offset as u32;
+  }
+  get_text_info_location(
+    definition.module.specifier().as_str(),
+    definition.module.text_info(),
+    start,
+  )
 }
 
 fn definition_location(

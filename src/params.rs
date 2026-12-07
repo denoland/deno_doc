@@ -17,6 +17,7 @@ use deno_ast::oxc::ast::ast::FormalParameter;
 use deno_ast::oxc::ast::ast::FormalParameters;
 use deno_ast::oxc::ast::ast::ObjectPattern;
 use deno_ast::oxc::ast::ast::PropertyKey;
+use deno_ast::oxc::ast::ast::TSThisParameter;
 use deno_ast::oxc::span::GetSpan;
 use deno_graph::symbols::EsModuleInfo;
 use serde::Deserialize;
@@ -394,15 +395,42 @@ pub fn binding_pat_to_param_def(
   }
 }
 
-/// Collect all params from FormalParameters, including the rest element.
+/// The `this` parameter of a function, which oxc keeps apart from its other
+/// parameters. Documented as an identifier parameter named `this`, as swc
+/// parsed it.
+pub fn this_param_to_param_def(
+  module_info: &EsModuleInfo,
+  this_param: &TSThisParameter,
+) -> ParamDef {
+  ParamDef {
+    pattern: ParamPatternDef::Identifier {
+      name: "this".to_string(),
+      optional: false,
+    },
+    decorators: Box::new([]),
+    ts_type: this_param
+      .type_annotation
+      .as_ref()
+      .map(|type_ann| TsTypeDef::new(module_info, &type_ann.type_annotation)),
+  }
+}
+
+/// Collect all params from FormalParameters, including the `this` parameter
+/// (which oxc keeps outside of them) and the rest element.
 pub fn formal_params_to_param_defs(
   module_info: &EsModuleInfo,
+  this_param: Option<&TSThisParameter>,
   params: &FormalParameters,
 ) -> Vec<ParamDef> {
-  let mut result: Vec<ParamDef> = params
-    .items
-    .iter()
-    .map(|param| param_to_param_def(module_info, param))
+  let mut result: Vec<ParamDef> = this_param
+    .map(|this_param| this_param_to_param_def(module_info, this_param))
+    .into_iter()
+    .chain(
+      params
+        .items
+        .iter()
+        .map(|param| param_to_param_def(module_info, param)),
+    )
     .collect();
   if let Some(rest) = &params.rest {
     result.push(rest_element_to_param_def(
