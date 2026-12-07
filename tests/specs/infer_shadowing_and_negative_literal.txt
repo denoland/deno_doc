@@ -1,0 +1,381 @@
+# mod.ts
+/** A negative number literal type. */
+export type Neg = -1;
+/** A negative bigint literal type. */
+export type NegBig = -1n;
+/** An interface. */
+export interface I {
+  /** An infer type param named like an enclosing type param. */
+  m<
+    T,
+    Data = T extends Array<infer Data> ? Data : never,
+  >(x: T): Data;
+}
+/** An infer type param named like the alias's type param. */
+export type Unwrap<V> = V extends Promise<infer V> ? V : never;
+/** An infer type param with no outer binding of its name. */
+export type Elem<T> = T extends Array<infer E> ? E : never;
+
+# output.txt
+Defined in file:///mod.ts:5:1
+
+interface I
+  An interface.
+
+  m(x: T): Data
+    An infer type param named like an enclosing type param.
+
+Defined in file:///mod.ts:15:1
+
+type Elem<T> = T extends Array<infer E> ? E : never
+  An infer type param with no outer binding of its name.
+
+Defined in file:///mod.ts:1:1
+
+type Neg = -1
+  A negative number literal type.
+
+Defined in file:///mod.ts:3:1
+
+type NegBig = -1n
+  A negative bigint literal type.
+
+Defined in file:///mod.ts:13:1
+
+type Unwrap<V> = V extends Promise<infer V> ? V : never
+  An infer type param named like the alias's type param.
+
+
+# output.json
+{
+  "symbols": [
+    {
+      "name": "Neg",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 1,
+            "col": 0,
+            "byteIndex": 39
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A negative number literal type."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "repr": "-1",
+              "kind": "literal",
+              "value": {
+                "kind": "number",
+                "number": -1.0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "NegBig",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 3,
+            "col": 0,
+            "byteIndex": 100
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A negative bigint literal type."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "repr": "-1",
+              "kind": "literal",
+              "value": {
+                "kind": "bigInt",
+                "string": "-1"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "I",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 5,
+            "col": 0,
+            "byteIndex": 147
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "An interface."
+          },
+          "kind": "interface",
+          "def": {
+            "methods": [
+              {
+                "name": "m",
+                "jsDoc": {
+                  "doc": "An infer type param named like an enclosing type param."
+                },
+                "kind": "method",
+                "location": {
+                  "filename": "file:///mod.ts",
+                  "line": 7,
+                  "col": 2,
+                  "byteIndex": 235
+                },
+                "params": [
+                  {
+                    "kind": "identifier",
+                    "name": "x",
+                    "optional": false,
+                    "tsType": {
+                      "repr": "T",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "T",
+                        "resolution": {
+                          "kind": "typeParam",
+                          "declaringName": "m",
+                          "declaringKind": "method"
+                        }
+                      }
+                    }
+                  }
+                ],
+                "returnType": {
+                  "repr": "Data",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Data",
+                    "resolution": {
+                      "kind": "typeParam",
+                      "declaringName": "m",
+                      "declaringKind": "method"
+                    }
+                  }
+                },
+                "typeParams": [
+                  {
+                    "name": "T"
+                  },
+                  {
+                    "name": "Data",
+                    "default": {
+                      "kind": "conditional",
+                      "value": {
+                        "checkType": {
+                          "repr": "T",
+                          "kind": "typeRef",
+                          "value": {
+                            "typeName": "T",
+                            "resolution": {
+                              "kind": "typeParam",
+                              "declaringName": "m",
+                              "declaringKind": "method"
+                            }
+                          }
+                        },
+                        "extendsType": {
+                          "repr": "Array",
+                          "kind": "typeRef",
+                          "value": {
+                            "typeParams": [
+                              {
+                                "kind": "infer",
+                                "value": {
+                                  "typeParam": {
+                                    "name": "Data"
+                                  }
+                                }
+                              }
+                            ],
+                            "typeName": "Array"
+                          }
+                        },
+                        "trueType": {
+                          "repr": "Data",
+                          "kind": "typeRef",
+                          "value": {
+                            "typeName": "Data",
+                            "resolution": {
+                              "kind": "typeParam",
+                              "declaringName": "m",
+                              "declaringKind": "method"
+                            }
+                          }
+                        },
+                        "falseType": {
+                          "repr": "never",
+                          "kind": "keyword",
+                          "value": "never"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Unwrap",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 13,
+            "col": 0,
+            "byteIndex": 381
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "An infer type param named like the alias's type param."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "kind": "conditional",
+              "value": {
+                "checkType": {
+                  "repr": "V",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "V",
+                    "resolution": {
+                      "kind": "typeParam",
+                      "declaringName": "Unwrap",
+                      "declaringKind": "typeAlias"
+                    }
+                  }
+                },
+                "extendsType": {
+                  "repr": "Promise",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeParams": [
+                      {
+                        "kind": "infer",
+                        "value": {
+                          "typeParam": {
+                            "name": "V"
+                          }
+                        }
+                      }
+                    ],
+                    "typeName": "Promise"
+                  }
+                },
+                "trueType": {
+                  "repr": "V",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "V",
+                    "resolution": {
+                      "kind": "typeParam",
+                      "declaringName": "Unwrap",
+                      "declaringKind": "typeAlias"
+                    }
+                  }
+                },
+                "falseType": {
+                  "repr": "never",
+                  "kind": "keyword",
+                  "value": "never"
+                }
+              }
+            },
+            "typeParams": [
+              {
+                "name": "V"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Elem",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 15,
+            "col": 0,
+            "byteIndex": 507
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "An infer type param with no outer binding of its name."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "kind": "conditional",
+              "value": {
+                "checkType": {
+                  "repr": "T",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "T",
+                    "resolution": {
+                      "kind": "typeParam",
+                      "declaringName": "Elem",
+                      "declaringKind": "typeAlias"
+                    }
+                  }
+                },
+                "extendsType": {
+                  "repr": "Array",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeParams": [
+                      {
+                        "kind": "infer",
+                        "value": {
+                          "typeParam": {
+                            "name": "E"
+                          }
+                        }
+                      }
+                    ],
+                    "typeName": "Array"
+                  }
+                },
+                "trueType": {
+                  "repr": "E",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "E"
+                  }
+                },
+                "falseType": {
+                  "repr": "never",
+                  "kind": "keyword",
+                  "value": "never"
+                }
+              }
+            },
+            "typeParams": [
+              {
+                "name": "T"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

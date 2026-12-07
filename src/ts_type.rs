@@ -119,6 +119,26 @@ impl TsTypeDef {
       ),
       TSLiteral::BooleanLiteral(bool_) => TsTypeDef::bool_literal(bool_),
       TSLiteral::BigIntLiteral(bigint_) => TsTypeDef::bigint_literal(bigint_),
+      // swc parsed a negated number in a type as a negative number literal
+      TSLiteral::UnaryExpression(unary)
+        if unary.operator
+          == deno_ast::oxc::syntax::operator::UnaryOperator::UnaryNegation =>
+      {
+        match &unary.argument {
+          Expression::NumericLiteral(num) => {
+            TsTypeDef::number_value(-num.value)
+          }
+          Expression::BigIntLiteral(bigint_) => {
+            let mut def = TsTypeDef::bigint_literal(bigint_);
+            def.repr = format!("-{}", def.repr);
+            if let TsTypeDefKind::Literal(lit) = &mut def.kind {
+              lit.string = lit.string.take().map(|s| format!("-{s}"));
+            }
+            def
+          }
+          _ => TsTypeDef::keyword("number"),
+        }
+      }
       TSLiteral::UnaryExpression(_) => TsTypeDef::keyword("number"),
     }
   }
@@ -920,7 +940,36 @@ fn resolve_type_ref(
   {
     return resolution;
   }
-  let id = identifier_reference_to_id(module_info, ident);
+  let mut id = identifier_reference_to_id(module_info, ident);
+  // The binding semantic analysis resolved the reference to, if it ran.
+  let reference_symbol_id =
+    match (ident.reference_id.get(), module_info.scoping()) {
+      (Some(reference_id), Some(scoping)) => {
+        match scoping.get_reference(reference_id).symbol_id() {
+          Some(mut symbol_id) => {
+            // swc's resolver did not bind `infer X` type parameters, so a
+            // reference to one resolved to the next binding of that name
+            // outside the conditional type, or was unresolved without one
+            while is_infer_type_param(module_info, scoping, symbol_id) {
+              let outer = scoping
+                .scope_parent_id(scoping.symbol_scope_id(symbol_id))
+                .and_then(|scope_id| {
+                  scoping.find_binding(scope_id, ident.name.as_str().into())
+                });
+              match outer {
+                Some(outer) => symbol_id = outer,
+                None => return None,
+              }
+            }
+            id = (ident.name.to_string(), symbol_id.index() + 1);
+            Some(symbol_id)
+          }
+          None => None,
+        }
+      }
+      // not semantically analyzed (e.g. a type parsed from a JSDoc tag)
+      _ => None,
+    };
   if let Some(symbol) = module_info.symbol_from_swc(&id) {
     return if let Some(file_dep) = symbol.file_dep() {
       Some(TypeRefResolution::Import {
@@ -933,24 +982,12 @@ fn resolve_type_ref(
   }
   // A reference that semantic analysis resolved to nothing is an unresolved
   // identifier: a global type (Promise, Array, etc.) or truly unresolvable.
-  let reference_symbol_id =
-    match (ident.reference_id.get(), module_info.scoping()) {
-      (Some(reference_id), Some(scoping)) => {
-        match scoping.get_reference(reference_id).symbol_id() {
-          // swc's resolver did not bind `infer X` type parameters, so a
-          // reference to one was unresolved
-          Some(symbol_id)
-            if is_infer_type_param(module_info, scoping, symbol_id) =>
-          {
-            return None;
-          }
-          Some(symbol_id) => Some(symbol_id),
-          None => return None,
-        }
-      }
-      // not semantically analyzed (e.g. a type parsed from a JSDoc tag)
-      _ => None,
-    };
+  if ident.reference_id.get().is_some()
+    && module_info.scoping().is_some()
+    && reference_symbol_id.is_none()
+  {
+    return None;
+  }
   // The identifier resolved to a binding that is not a module-level symbol:
   // it's a type parameter or other locally-scoped binding.
   let origin = reference_symbol_id.and_then(|symbol_id| {
