@@ -198,7 +198,7 @@ type Predicate = (value: string, index?: number) => boolean
                     ],
                     "typeName": "Identity",
                     "resolution": {
-                      "kind": "typeParam"
+                      "kind": "local"
                     }
                   }
                 }
@@ -242,7 +242,7 @@ type Predicate = (value: string, index?: number) => boolean
                 ],
                 "typeName": "Identity",
                 "resolution": {
-                  "kind": "typeParam"
+                  "kind": "local"
                 }
               }
             },
@@ -319,7 +319,7 @@ type Predicate = (value: string, index?: number) => boolean
                             ],
                             "typeName": "Identity",
                             "resolution": {
-                              "kind": "typeParam"
+                              "kind": "local"
                             }
                           }
                         },

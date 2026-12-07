@@ -92,8 +92,13 @@ fn split_jsdoc_type_and_doc(rest: &str) -> (Option<&str>, Option<&str>) {
   (None, if doc.is_empty() { None } else { Some(doc) })
 }
 
-fn make_ts_type(type_str: &str, module_info: &EsModuleInfo) -> TsTypeDef {
-  if let Some(mut parsed) = parse_jsdoc_type(module_info, type_str) {
+fn make_ts_type(
+  type_str: &str,
+  module_info: &EsModuleInfo,
+  type_params: &[String],
+) -> TsTypeDef {
+  if let Some(mut parsed) = parse_jsdoc_type(module_info, type_str, type_params)
+  {
     parsed.repr = type_str.to_string();
     parsed
   } else {
@@ -102,6 +107,132 @@ fn make_ts_type(type_str: &str, module_info: &EsModuleInfo) -> TsTypeDef {
       kind: TsTypeDefKind::Unsupported,
     }
   }
+}
+
+/// The names declared by the `@template` tags of a JSDoc comment, which are
+/// in scope for the types of all of its tags, e.g. `T` and `U` for
+/// `@template {string} T, U - description`.
+fn template_names(value: &str) -> Vec<String> {
+  let mut names = Vec::new();
+  for line in value.lines() {
+    let line = line.trim_start();
+    let Some(rest) = ["@template", "@typeparam", "@typeParam"]
+      .iter()
+      .find_map(|tag| line.strip_prefix(tag))
+      .filter(|rest| rest.starts_with(char::is_whitespace))
+    else {
+      continue;
+    };
+    let rest = match split_jsdoc_type_and_doc(rest) {
+      (Some(_), doc) => doc.unwrap_or(""),
+      (None, _) => rest.trim_start(),
+    };
+    for part in rest.split(',') {
+      let part = part.trim_start().trim_start_matches('[');
+      let name_len = part
+        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .unwrap_or(part.len());
+      if name_len == 0 {
+        break;
+      }
+      names.push(part[..name_len].to_string());
+      // Names are separated by commas; anything else after a name (its
+      // description, or a `[T=default]` default) ends the list.
+      if !part[name_len..].trim().is_empty() {
+        break;
+      }
+    }
+  }
+  names
+}
+
+/// Whether `name` is declared by a JSDoc `@typedef` or `@callback` tag in
+/// `module_info`, which in a JavaScript module declares a type alias.
+pub(crate) fn is_js_doc_type_alias(
+  module_info: &EsModuleInfo,
+  name: &str,
+) -> bool {
+  use std::cell::RefCell;
+  use std::collections::HashSet;
+  use std::rc::Rc;
+
+  // Holding the text keeps it alive, so another source can't be allocated at
+  // the same address and be mistaken for it.
+  type Cache = Option<(ModuleSpecifier, Arc<str>, Rc<HashSet<String>>)>;
+  thread_local! {
+    // Type references resolve one at a time, so remember the names of the
+    // module being documented rather than rescanning its comments for each.
+    static CACHE: RefCell<Cache> = const { RefCell::new(None) };
+  }
+
+  let source = module_info.source();
+  if !matches!(
+    source.media_type(),
+    MediaType::JavaScript | MediaType::Jsx | MediaType::Mjs | MediaType::Cjs
+  ) {
+    return false;
+  }
+  let names = CACHE.with(|cache| {
+    if let Some((specifier, text, names)) = &*cache.borrow()
+      && Arc::ptr_eq(text, source.text())
+      && specifier == module_info.specifier()
+    {
+      return names.clone();
+    }
+    let names = Rc::new(js_doc_type_alias_names(source));
+    *cache.borrow_mut() = Some((
+      module_info.specifier().clone(),
+      source.text().clone(),
+      names.clone(),
+    ));
+    names
+  });
+  names.contains(name)
+}
+
+/// The names declared by the `@typedef` and `@callback` tags in a source's
+/// JSDoc comments. Only the names are read; parsing the tags fully would
+/// resolve their types, which can depend on these names.
+fn js_doc_type_alias_names(
+  source: &deno_ast::ParsedSource,
+) -> std::collections::HashSet<String> {
+  use deno_ast::swc::common::comments::CommentKind;
+
+  let mut names = std::collections::HashSet::new();
+  for comment in source.comments().get_vec() {
+    if comment.kind != CommentKind::Block || !comment.text.starts_with('*') {
+      continue;
+    }
+    let text = comment
+      .text
+      .lines()
+      .map(|line| line.trim_start().trim_start_matches('*'))
+      .collect::<Vec<_>>()
+      .join("\n");
+    for (idx, _) in text.match_indices('@') {
+      let rest = &text[idx + 1..];
+      let (after_tag, is_typedef) =
+        if let Some(after_tag) = rest.strip_prefix("typedef") {
+          (after_tag, true)
+        } else if let Some(after_tag) = rest.strip_prefix("callback") {
+          (after_tag, false)
+        } else {
+          continue;
+        };
+      if !after_tag.starts_with(|c: char| c.is_whitespace() || c == '{') {
+        continue;
+      }
+      let after_type = if is_typedef {
+        split_jsdoc_type_and_doc(after_tag).1.unwrap_or("")
+      } else {
+        after_tag
+      };
+      if let Some(name) = after_type.split_whitespace().next() {
+        names.insert(name.to_string());
+      }
+    }
+  }
+  names
 }
 
 fn parse_jsdoc_type_source(type_str: &str) -> Option<deno_ast::ParsedSource> {
@@ -135,6 +266,7 @@ fn parse_jsdoc_type_source(type_str: &str) -> Option<deno_ast::ParsedSource> {
 pub fn parse_jsdoc_type(
   module_info: &EsModuleInfo,
   type_str: &str,
+  type_params: &[String],
 ) -> Option<TsTypeDef> {
   let parsed = parse_jsdoc_type_source(type_str)?;
   let program_ref = parsed.program_ref();
@@ -144,10 +276,79 @@ pub fn parse_jsdoc_type(
     deno_ast::swc::ast::Decl::TsTypeAlias(type_alias),
   )) = type_alias
   {
-    Some(TsTypeDef::new(module_info, &type_alias.type_ann))
+    let mut ts_type = type_alias.type_ann.clone();
+    resolve_jsdoc_type_contexts(module_info, &mut ts_type, type_params);
+    Some(TsTypeDef::new(module_info, &ts_type))
   } else {
     None
   }
+}
+
+/// A JSDoc type is parsed on its own, without scope analysis, so its
+/// identifiers carry no syntax context. Gives each the context it would have
+/// in the module, so that references resolve as they do in TypeScript: type
+/// parameters (from `type_params` or declared in the type itself) as type
+/// parameters, module-level declarations and imports as such, and anything
+/// else as unresolved (a global, or a JSDoc `@typedef`).
+fn resolve_jsdoc_type_contexts(
+  module_info: &EsModuleInfo,
+  ts_type: &mut deno_ast::swc::ast::TsType,
+  type_params: &[String],
+) {
+  use deno_ast::swc::ast::Ident;
+  use deno_ast::swc::ast::TsTypeParam;
+  use deno_ast::swc::common::SyntaxContext;
+  use deno_ast::swc::ecma_visit::Visit;
+  use deno_ast::swc::ecma_visit::VisitMut;
+  use deno_ast::swc::ecma_visit::VisitMutWith;
+  use deno_ast::swc::ecma_visit::VisitWith;
+
+  struct TypeParamCollector(std::collections::HashSet<String>);
+
+  impl Visit for TypeParamCollector {
+    fn visit_ts_type_param(&mut self, type_param: &TsTypeParam) {
+      self.0.insert(type_param.name.sym.to_string());
+      type_param.visit_children_with(self);
+    }
+  }
+
+  struct ContextAssigner<'a> {
+    module_info: &'a EsModuleInfo,
+    type_params: std::collections::HashSet<String>,
+    top_level: SyntaxContext,
+    unresolved: SyntaxContext,
+  }
+
+  impl VisitMut for ContextAssigner<'_> {
+    fn visit_mut_ident(&mut self, ident: &mut Ident) {
+      ident.ctxt = if self.type_params.contains(ident.sym.as_str()) {
+        // Neither a module-level symbol nor unresolved, which
+        // `resolve_type_ref` treats as a type parameter.
+        SyntaxContext::empty()
+      } else if self
+        .module_info
+        .symbol_from_swc(&(ident.sym.clone(), self.top_level))
+        .is_some()
+      {
+        self.top_level
+      } else {
+        self.unresolved
+      };
+    }
+  }
+
+  let source = module_info.source();
+  if !source.has_scope_analysis() {
+    return;
+  }
+  let mut collector = TypeParamCollector(type_params.iter().cloned().collect());
+  ts_type.visit_with(&mut collector);
+  ts_type.visit_mut_with(&mut ContextAssigner {
+    module_info,
+    type_params: collector.0,
+    top_level: source.top_level_context(),
+    unresolved: source.unresolved_context(),
+  });
 }
 
 #[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq)]
@@ -164,6 +365,7 @@ impl JsDoc {
   }
 
   pub fn new(value: String, module_info: &EsModuleInfo) -> Self {
+    let type_params = template_names(&value);
     let mut tags = Vec::new();
     let mut doc_lines: Option<String> = None;
     let mut is_tag = false;
@@ -195,7 +397,11 @@ impl JsDoc {
                 description_override = Some(m.as_str().to_string());
               }
             } else {
-              tags.push(JsDocTag::new(current_tag, module_info));
+              tags.push(JsDocTag::parse(
+                current_tag,
+                module_info,
+                &type_params,
+              ));
             }
           }
         }
@@ -240,7 +446,7 @@ impl JsDoc {
           }
         }
       } else {
-        tags.push(JsDocTag::new(current_tag, module_info));
+        tags.push(JsDocTag::parse(current_tag, module_info, &type_params));
       }
     }
     let doc = if let Some(desc) = description_override {
@@ -458,6 +664,16 @@ pub enum JsDocTag {
 
 impl JsDocTag {
   pub fn new(value: String, module_info: &EsModuleInfo) -> Self {
+    Self::parse(value, module_info, &[])
+  }
+
+  /// Parses a tag whose types may refer to `type_params`, the names declared
+  /// by `@template` tags in the same comment.
+  pub(crate) fn parse(
+    value: String,
+    module_info: &EsModuleInfo,
+    type_params: &[String],
+  ) -> Self {
     if let Some(caps) = JS_DOC_TAG_WITHOUT_VALUE_RE.captures(&value) {
       let kind = caps.get(1).unwrap().as_str();
       match kind {
@@ -498,19 +714,19 @@ impl JsDocTag {
       let doc = doc.map(|d| d.into());
       match kind {
         "enum" => Self::Enum {
-          ts_type: make_ts_type(type_str, module_info),
+          ts_type: make_ts_type(type_str, module_info, type_params),
           doc,
         },
         "extends" | "augments" => Self::Extends {
-          ts_type: make_ts_type(type_str, module_info),
+          ts_type: make_ts_type(type_str, module_info, type_params),
           doc,
         },
         "this" => Self::This {
-          ts_type: make_ts_type(type_str, module_info),
+          ts_type: make_ts_type(type_str, module_info, type_params),
           doc,
         },
         "type" => Self::TypeRef {
-          ts_type: make_ts_type(type_str, module_info),
+          ts_type: make_ts_type(type_str, module_info, type_params),
           doc,
         },
         "default" => Self::Default {
@@ -542,7 +758,7 @@ impl JsDocTag {
         .into();
       let doc = name_caps.name("doc").map(|m| m.as_str().into());
       let ts_type = type_str
-        .map(|type_str| make_ts_type(type_str, module_info))
+        .map(|type_str| make_ts_type(type_str, module_info, type_params))
         .unwrap_or_else(|| TsTypeDef::keyword("object"));
       match kind {
         "prop" | "property" => Self::Property {
@@ -602,7 +818,7 @@ impl JsDocTag {
         .unwrap()
         .as_str()
         .into();
-      let ts_type = type_str.map(|t| make_ts_type(t, module_info));
+      let ts_type = type_str.map(|t| make_ts_type(t, module_info, type_params));
       let default = caps.name("default").map(|m| m.as_str().into());
       let doc = caps.name("doc").map(|m| m.as_str().into());
       Self::Param {
@@ -618,7 +834,7 @@ impl JsDocTag {
       let kind = caps.get(1).unwrap().as_str();
       let rest = caps.get(2).map(|m| m.as_str()).unwrap_or("");
       let (type_str, doc) = split_jsdoc_type_and_doc(rest);
-      let ts_type = type_str.map(|t| make_ts_type(t, module_info));
+      let ts_type = type_str.map(|t| make_ts_type(t, module_info, type_params));
       let doc = doc.map(|d| d.into());
       match kind {
         "return" | "returns" => Self::Return { ts_type, doc },
@@ -683,7 +899,6 @@ mod tests {
   ) -> serde_json::Value {
     let mut value = serde_json::json!({
       "typeName": name,
-      "resolution": { "kind": "typeParam" },
     });
     if let Some(tp) = type_params {
       value["typeParams"] = serde_json::json!(tp);

@@ -1,0 +1,580 @@
+# mod.ts
+HEADERS: {"content-type":"application/javascript"}
+import { Remote } from "./remote.ts";
+
+/** A local class. */
+export class Local {}
+
+/** @typedef {{ id: string }} Item */
+
+/**
+ * @callback Visit
+ * @param {Item} item
+ * @returns {void}
+ */
+
+/**
+ * @template K, V
+ * @param {Local} local
+ * @param {Remote} remote
+ * @param {Item} item
+ * @param {Visit} visit
+ * @param {Map<K, V>} map
+ * @param {<U>(value: U) => U} identity
+ * @returns {Promise<V>}
+ */
+export function resolve(local, remote, item, visit, map, identity) {
+  return Promise.resolve(map.values().next().value);
+}
+
+# remote.ts
+export class Remote {}
+
+# diagnostics
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+  --> /mod.ts:24:17
+   | 
+24 | export function resolve(local, remote, item, visit, map, identity) {
+   |                 ^
+
+
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+ --> /mod.ts:6:1
+  | 
+6 | /** @typedef {{ id: string }} Item */
+  | ^
+
+
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+ --> /mod.ts:8:1
+  | 
+8 | /**
+  | ^
+
+# output.txt
+Defined in file:///mod.ts:23:1
+
+function resolve(local: Local, remote: Remote, item: Item, visit: Visit, map: Map<K, V>, identity: (value: U) => U): Promise<V>
+
+  @template K,
+      V
+
+  @param {Local} local
+  @param {Remote} remote
+  @param {Item} item
+  @param {Visit} visit
+  @param {Map<K, V>} map
+  @param {<U>(value: U) => U} identity
+  @return {Promise<V>}
+
+Defined in file:///mod.ts:3:1
+
+class Local
+  A local class.
+
+
+Defined in file:///mod.ts:5:1
+
+type Item
+
+  id: string
+
+Defined in file:///mod.ts:7:1
+
+type Visit = (item: Item) => void
+
+  @param {Item} item
+  @return {void}
+
+
+# output.json
+{
+  "imports": [
+    {
+      "importedName": "Remote",
+      "originalName": "Remote",
+      "src": "file:///remote.ts",
+      "location": {
+        "filename": "file:///remote.ts",
+        "line": 0,
+        "col": 0,
+        "byteIndex": 0
+      }
+    }
+  ],
+  "symbols": [
+    {
+      "name": "Local",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 3,
+            "col": 0,
+            "byteIndex": 61
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A local class."
+          },
+          "kind": "class",
+          "def": {}
+        }
+      ]
+    },
+    {
+      "name": "resolve",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 23,
+            "col": 0,
+            "byteIndex": 405
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "tags": [
+              {
+                "kind": "template",
+                "name": "K,",
+                "doc": "V"
+              },
+              {
+                "kind": "param",
+                "name": "local",
+                "tsType": {
+                  "repr": "Local",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Local",
+                    "resolution": {
+                      "kind": "local"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "param",
+                "name": "remote",
+                "tsType": {
+                  "repr": "Remote",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Remote",
+                    "resolution": {
+                      "kind": "import",
+                      "specifier": "./remote.ts",
+                      "name": "Remote"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "param",
+                "name": "item",
+                "tsType": {
+                  "repr": "Item",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Item",
+                    "resolution": {
+                      "kind": "local"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "param",
+                "name": "visit",
+                "tsType": {
+                  "repr": "Visit",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Visit",
+                    "resolution": {
+                      "kind": "local"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "param",
+                "name": "map",
+                "tsType": {
+                  "repr": "Map<K, V>",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeParams": [
+                      {
+                        "repr": "K",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeName": "K",
+                          "resolution": {
+                            "kind": "typeParam"
+                          }
+                        }
+                      },
+                      {
+                        "repr": "V",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeName": "V",
+                          "resolution": {
+                            "kind": "typeParam"
+                          }
+                        }
+                      }
+                    ],
+                    "typeName": "Map"
+                  }
+                }
+              },
+              {
+                "kind": "param",
+                "name": "identity",
+                "tsType": {
+                  "repr": "<U>(value: U) => U",
+                  "kind": "fnOrConstructor",
+                  "value": {
+                    "constructor": false,
+                    "tsType": {
+                      "repr": "U",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "U",
+                        "resolution": {
+                          "kind": "typeParam"
+                        }
+                      }
+                    },
+                    "params": [
+                      {
+                        "kind": "identifier",
+                        "name": "value",
+                        "optional": false,
+                        "tsType": {
+                          "repr": "U",
+                          "kind": "typeRef",
+                          "value": {
+                            "typeName": "U",
+                            "resolution": {
+                              "kind": "typeParam"
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "typeParams": [
+                      {
+                        "name": "U"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "kind": "return",
+                "tsType": {
+                  "repr": "Promise<V>",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeParams": [
+                      {
+                        "repr": "V",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeName": "V",
+                          "resolution": {
+                            "kind": "typeParam"
+                          }
+                        }
+                      }
+                    ],
+                    "typeName": "Promise"
+                  }
+                }
+              }
+            ]
+          },
+          "kind": "function",
+          "def": {
+            "params": [
+              {
+                "kind": "identifier",
+                "name": "local",
+                "optional": false,
+                "tsType": {
+                  "repr": "Local",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Local",
+                    "resolution": {
+                      "kind": "local"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "identifier",
+                "name": "remote",
+                "optional": false,
+                "tsType": {
+                  "repr": "Remote",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Remote",
+                    "resolution": {
+                      "kind": "import",
+                      "specifier": "./remote.ts",
+                      "name": "Remote"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "identifier",
+                "name": "item",
+                "optional": false,
+                "tsType": {
+                  "repr": "Item",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Item",
+                    "resolution": {
+                      "kind": "local"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "identifier",
+                "name": "visit",
+                "optional": false,
+                "tsType": {
+                  "repr": "Visit",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Visit",
+                    "resolution": {
+                      "kind": "local"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "identifier",
+                "name": "map",
+                "optional": false,
+                "tsType": {
+                  "repr": "Map<K, V>",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeParams": [
+                      {
+                        "repr": "K",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeName": "K",
+                          "resolution": {
+                            "kind": "typeParam"
+                          }
+                        }
+                      },
+                      {
+                        "repr": "V",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeName": "V",
+                          "resolution": {
+                            "kind": "typeParam"
+                          }
+                        }
+                      }
+                    ],
+                    "typeName": "Map"
+                  }
+                }
+              },
+              {
+                "kind": "identifier",
+                "name": "identity",
+                "optional": false,
+                "tsType": {
+                  "repr": "<U>(value: U) => U",
+                  "kind": "fnOrConstructor",
+                  "value": {
+                    "constructor": false,
+                    "tsType": {
+                      "repr": "U",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "U",
+                        "resolution": {
+                          "kind": "typeParam"
+                        }
+                      }
+                    },
+                    "params": [
+                      {
+                        "kind": "identifier",
+                        "name": "value",
+                        "optional": false,
+                        "tsType": {
+                          "repr": "U",
+                          "kind": "typeRef",
+                          "value": {
+                            "typeName": "U",
+                            "resolution": {
+                              "kind": "typeParam"
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "typeParams": [
+                      {
+                        "name": "U"
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "returnType": {
+              "repr": "Promise<V>",
+              "kind": "typeRef",
+              "value": {
+                "typeParams": [
+                  {
+                    "repr": "V",
+                    "kind": "typeRef",
+                    "value": {
+                      "typeName": "V",
+                      "resolution": {
+                        "kind": "typeParam"
+                      }
+                    }
+                  }
+                ],
+                "typeName": "Promise"
+              }
+            },
+            "hasBody": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "Item",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 5,
+            "col": 0,
+            "byteIndex": 84
+          },
+          "declarationKind": "export",
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "repr": "{ id: string }",
+              "kind": "typeLiteral",
+              "value": {
+                "properties": [
+                  {
+                    "name": "id",
+                    "location": {
+                      "filename": "file:///mod.ts",
+                      "line": 0,
+                      "col": 15,
+                      "byteIndex": 15
+                    },
+                    "tsType": {
+                      "repr": "string",
+                      "kind": "keyword",
+                      "value": "string"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Visit",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 7,
+            "col": 0,
+            "byteIndex": 123
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "tags": [
+              {
+                "kind": "param",
+                "name": "item",
+                "tsType": {
+                  "repr": "Item",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "Item",
+                    "resolution": {
+                      "kind": "local"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "return",
+                "tsType": {
+                  "repr": "void",
+                  "kind": "keyword",
+                  "value": "void"
+                }
+              }
+            ]
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "kind": "fnOrConstructor",
+              "value": {
+                "constructor": false,
+                "tsType": {
+                  "repr": "void",
+                  "kind": "keyword",
+                  "value": "void"
+                },
+                "params": [
+                  {
+                    "kind": "identifier",
+                    "name": "item",
+                    "optional": false,
+                    "tsType": {
+                      "repr": "Item",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "Item",
+                        "resolution": {
+                          "kind": "local"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

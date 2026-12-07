@@ -152,6 +152,14 @@ fn apply_to_params(
   if param_tags.is_empty() {
     return;
   }
+  let type_params = js_doc
+    .tags
+    .iter()
+    .filter_map(|tag| match tag {
+      JsDocTag::Template { name, .. } => Some(name.to_string()),
+      _ => None,
+    })
+    .collect::<Vec<_>>();
 
   let bound_names = params
     .iter()
@@ -171,13 +179,14 @@ fn apply_to_params(
       continue;
     };
     if let Some(ts_type) = ts_type {
-      set_param_type(module_info, param, ts_type, *optional);
+      set_param_type(module_info, &type_params, param, ts_type, *optional);
     }
   }
 }
 
 fn set_param_type(
   module_info: &EsModuleInfo,
+  type_params: &[String],
   param: &mut ParamDef,
   ts_type: &TsTypeDef,
   is_optional: bool,
@@ -189,7 +198,7 @@ fn set_param_type(
       left.ts_type = Some(ts_type.clone());
     }
     ParamPatternDef::Rest { .. } => {
-      param.ts_type = Some(rest_param_type(module_info, ts_type));
+      param.ts_type = Some(rest_param_type(module_info, type_params, ts_type));
     }
     ParamPatternDef::Identifier { optional, .. }
     | ParamPatternDef::Array { optional, .. }
@@ -206,11 +215,13 @@ fn set_param_type(
 /// (`@param {...string} args`), which stands for an array of the element type.
 fn rest_param_type(
   module_info: &EsModuleInfo,
+  type_params: &[String],
   ts_type: &TsTypeDef,
 ) -> TsTypeDef {
   if let TsTypeDefKind::Unsupported = ts_type.kind
     && let Some(element_type) = ts_type.repr.strip_prefix("...")
-    && let Some(element_type) = parse_jsdoc_type(module_info, element_type)
+    && let Some(element_type) =
+      parse_jsdoc_type(module_info, element_type, type_params)
   {
     TsTypeDef {
       repr: String::new(),
