@@ -104,9 +104,9 @@ fn apply_to_class(
 
   for property in class_def.properties.iter_mut() {
     let property_tag = js_doc.tags.iter().find_map(|tag| match tag {
-      JsDocTag::Property { name, ts_type, doc } if *name == property.name => {
-        Some((ts_type, doc))
-      }
+      JsDocTag::Property {
+        name, ts_type, doc, ..
+      } if *name == property.name => Some((ts_type, doc)),
       _ => None,
     });
 

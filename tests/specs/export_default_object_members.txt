@@ -91,12 +91,24 @@ namespace default
     {
       "importedName": "map",
       "originalName": "map",
-      "src": "file:///map.ts"
+      "src": "file:///map.ts",
+      "location": {
+        "filename": "file:///map.ts",
+        "line": 6,
+        "col": 0,
+        "byteIndex": 95
+      }
     },
     {
       "importedName": "filterImpl",
       "originalName": "filter",
-      "src": "file:///filter.ts"
+      "src": "file:///filter.ts",
+      "location": {
+        "filename": "file:///filter.ts",
+        "line": 1,
+        "col": 0,
+        "byteIndex": 32
+      }
     }
   ],
   "symbols": [
