@@ -64,13 +64,6 @@ error[missing-jsdoc]: exported symbol is missing JSDoc documentation
    |                 ^
 
 
-error[missing-return-type]: exported function is missing an explicit return type annotation
-  --> /mod.ts:49:17
-   | 
-49 | export function of(value) {
-   |                 ^
-
-
 error[missing-jsdoc]: exported symbol is missing JSDoc documentation
   --> /mod.ts:49:17
    | 
@@ -94,7 +87,7 @@ error[missing-jsdoc]: exported symbol is missing JSDoc documentation
 # output.txt
 Defined in file:///mod.ts:48:1
 
-function of(value)
+function of(value: T): Identity<T>
 
   @template T
   @param {T} value
@@ -218,9 +211,41 @@ type Predicate = (value: string, index?: number) => boolean
               {
                 "kind": "identifier",
                 "name": "value",
-                "optional": false
+                "optional": false,
+                "tsType": {
+                  "repr": "T",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "T",
+                    "resolution": {
+                      "kind": "typeParam"
+                    }
+                  }
+                }
               }
             ],
+            "returnType": {
+              "repr": "Identity<T>",
+              "kind": "typeRef",
+              "value": {
+                "typeParams": [
+                  {
+                    "repr": "T",
+                    "kind": "typeRef",
+                    "value": {
+                      "typeName": "T",
+                      "resolution": {
+                        "kind": "typeParam"
+                      }
+                    }
+                  }
+                ],
+                "typeName": "Identity",
+                "resolution": {
+                  "kind": "typeParam"
+                }
+              }
+            },
             "hasBody": true
           }
         },
