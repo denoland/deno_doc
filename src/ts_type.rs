@@ -779,6 +779,10 @@ fn resolve_type_ref(
       declaring_name: origin.as_ref().map(|o| o.0.clone()),
       declaring_kind: origin.as_ref().map(|o| o.1.clone()),
     })
+  } else if crate::js_doc::is_js_doc_type_alias(module_info, &ident.sym) {
+    // A JSDoc `@typedef` or `@callback`, which declares a type alias in
+    // JavaScript but no symbol in the module.
+    Some(TypeRefResolution::Local)
   } else {
     // Unresolved identifier — a global type (Promise, Array, etc.)
     // or truly unresolvable.
