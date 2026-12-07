@@ -331,7 +331,6 @@ impl<'a> DocParser<'a> {
           use deno_graph::symbols::DefinitionKind;
           match first_def.kind {
             DefinitionKind::ExportStar(file_dep) => {
-              debug_assert_eq!(definitions.len(), 1);
               let specifier = self.resolve_dependency(
                 &file_dep.specifier,
                 first_def.module.specifier(),
@@ -471,7 +470,6 @@ impl<'a> DocParser<'a> {
             use deno_graph::symbols::DefinitionKind;
             match first_def.kind {
               DefinitionKind::ExportStar(file_dep) => {
-                debug_assert_eq!(definitions.len(), 1);
                 let def_location = definition_location(first_def);
                 let specifier = self.resolve_dependency(
                   &file_dep.specifier,
@@ -536,7 +534,17 @@ impl<'a> DocParser<'a> {
                   js_doc,
                   ns_def,
                 );
-                document.symbols.push(Arc::new(ns_symbol));
+                if let Some(existing) =
+                  document.symbols.iter_mut().find(|symbol| {
+                    !symbol.is_default && symbol.name == ns_symbol.name
+                  })
+                {
+                  Arc::make_mut(existing)
+                    .declarations
+                    .extend(ns_symbol.declarations);
+                } else {
+                  document.symbols.push(Arc::new(ns_symbol));
+                }
               }
               DefinitionKind::Definition => {}
             }
