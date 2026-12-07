@@ -1,0 +1,190 @@
+# mod.ts
+import * as Point from "./point.ts";
+/** A point. */
+type Point = Point.Point;
+export { Point };
+
+# point.ts
+/** A point. */
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** The origin. */
+export const origin: Point = { x: 0, y: 0 };
+
+# diagnostics
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+ --> /mod.ts:1:8
+  | 
+1 | import * as Point from "./point.ts";
+  |        ^
+
+
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+ --> /point.ts:3:3
+  | 
+3 |   x: number;
+  |   ^
+
+
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+ --> /point.ts:4:3
+  | 
+4 |   y: number;
+  |   ^
+
+# output.txt
+Defined in file:///mod.ts:2:1
+
+type Point = Point.Point
+  A point.
+
+Defined in file:///mod.ts:0:8
+
+namespace Point
+
+  interface Point
+    A point.
+  const origin: Point
+    The origin.
+
+
+# output.json
+{
+  "imports": [
+    {
+      "importedName": "Point",
+      "src": "file:///point.ts"
+    }
+  ],
+  "symbols": [
+    {
+      "name": "Point",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 2,
+            "col": 0,
+            "byteIndex": 53
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A point."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "repr": "Point.Point",
+              "kind": "typeRef",
+              "value": {
+                "typeName": "Point.Point",
+                "resolution": {
+                  "kind": "import",
+                  "specifier": "./point.ts"
+                }
+              }
+            }
+          }
+        },
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 0,
+            "col": 7,
+            "byteIndex": 7
+          },
+          "declarationKind": "export",
+          "kind": "namespace",
+          "def": {
+            "elements": [
+              {
+                "name": "Point",
+                "declarations": [
+                  {
+                    "location": {
+                      "filename": "file:///point.ts",
+                      "line": 1,
+                      "col": 0,
+                      "byteIndex": 16
+                    },
+                    "declarationKind": "export",
+                    "jsDoc": {
+                      "doc": "A point."
+                    },
+                    "kind": "interface",
+                    "def": {
+                      "properties": [
+                        {
+                          "name": "x",
+                          "location": {
+                            "filename": "file:///point.ts",
+                            "line": 2,
+                            "col": 2,
+                            "byteIndex": 43
+                          },
+                          "tsType": {
+                            "repr": "number",
+                            "kind": "keyword",
+                            "value": "number"
+                          }
+                        },
+                        {
+                          "name": "y",
+                          "location": {
+                            "filename": "file:///point.ts",
+                            "line": 3,
+                            "col": 2,
+                            "byteIndex": 56
+                          },
+                          "tsType": {
+                            "repr": "number",
+                            "kind": "keyword",
+                            "value": "number"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "name": "origin",
+                "declarations": [
+                  {
+                    "location": {
+                      "filename": "file:///point.ts",
+                      "line": 7,
+                      "col": 13,
+                      "byteIndex": 102
+                    },
+                    "declarationKind": "export",
+                    "jsDoc": {
+                      "doc": "The origin."
+                    },
+                    "kind": "variable",
+                    "def": {
+                      "tsType": {
+                        "repr": "Point",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeName": "Point",
+                          "resolution": {
+                            "kind": "local"
+                          }
+                        }
+                      },
+                      "kind": "const"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

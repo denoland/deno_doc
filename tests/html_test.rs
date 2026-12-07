@@ -436,6 +436,42 @@ async fn html_doc_import_linking_internal_file() {
 }
 
 #[tokio::test]
+async fn html_doc_namespace_import_merged_with_type() {
+  let ctx = GenerateCtx::create_basic(
+    GenerateOptions {
+      package_name: None,
+      main_entrypoint: None,
+      href_resolver: Arc::new(EmptyResolver),
+      usage_composer: Some(Arc::new(EmptyResolver)),
+      rewrite_map: None,
+      category_docs: None,
+      disable_search: false,
+      symbol_redirect_map: None,
+      default_symbol_map: None,
+      markdown_renderer: comrak::create_renderer(None, None, None),
+      markdown_stripper: Arc::new(comrak::strip),
+      head_inject: None,
+      id_prefix: None,
+      diff_only: false,
+      symbol_listing_limit: None,
+    },
+    get_files("namespace_import_merged_with_type").await,
+    None,
+  )
+  .unwrap();
+  let files = generate(ctx).unwrap();
+
+  let point = files.get("mod.ts/~/Point.html").unwrap();
+  assert!(point.contains("A point."), "{point}");
+  assert!(point.contains("origin"), "{point}");
+  assert!(
+    files.contains_key("mod.ts/~/Point.origin.html"),
+    "{:?}",
+    files.keys().collect::<Vec<_>>()
+  );
+}
+
+#[tokio::test]
 async fn html_doc_variable_alias() {
   let ctx = GenerateCtx::create_basic(
     GenerateOptions {
