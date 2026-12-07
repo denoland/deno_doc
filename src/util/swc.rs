@@ -58,7 +58,19 @@ pub(crate) fn js_doc_for_range_include_ignore(
       text.starts_with('*')
     })
   {
-    parse_js_doc(source_text, js_doc_comment, module_info)
+    let js_doc = parse_js_doc(source_text, js_doc_comment, module_info);
+    // A `@module` JSDoc block belongs to the file as a whole, not to the
+    // first symbol that happens to follow it. Without this guard the
+    // module-level documentation gets duplicated onto the first
+    // undocumented exported symbol (denoland/deno#30783).
+    if js_doc
+      .tags
+      .iter()
+      .any(|tag| matches!(tag, JsDocTag::Module { .. }))
+    {
+      return JsDoc::default();
+    }
+    js_doc
   } else {
     JsDoc::default()
   }
@@ -106,6 +118,36 @@ pub(crate) fn module_js_doc_for_source(
     }
   }
   None
+}
+
+/// Returns all the non-ignored JSDoc comments in the source that declare a
+/// type via a `@typedef` or `@callback` tag, along with their start position.
+pub(crate) fn type_declaring_js_docs_for_source(
+  module_info: &EsModuleInfo,
+) -> Vec<(JsDoc, u32)> {
+  let source_text = module_info.source_text();
+  module_info
+    .comments()
+    .iter()
+    .filter(|comment| {
+      if !comment.is_block() {
+        return false;
+      }
+      let content_span = comment.content_span();
+      let text =
+        &source_text[content_span.start as usize..content_span.end as usize];
+      text.starts_with('*')
+        && (text.contains("@typedef") || text.contains("@callback"))
+    })
+    .filter_map(|comment| {
+      let js_doc = parse_js_doc(source_text, comment, module_info);
+      if js_doc.tags.contains(&JsDocTag::Ignore) {
+        None
+      } else {
+        Some((js_doc, comment.span.start))
+      }
+    })
+    .collect()
 }
 
 pub fn get_location(module_info: &EsModuleInfo, pos: u32) -> Location {

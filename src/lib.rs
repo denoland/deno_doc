@@ -24,6 +24,7 @@ pub mod function;
 pub mod html;
 pub mod interface;
 pub mod js_doc;
+mod js_doc_types;
 pub mod node;
 mod params;
 mod parser;
@@ -190,6 +191,7 @@ pub fn docnodes_v1_to_v2(value: serde_json::Value) -> Document {
         original_name,
         src,
         js_doc,
+        location: None,
       });
       continue;
     }

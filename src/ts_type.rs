@@ -899,6 +899,12 @@ fn resolve_type_ref(
   module_info: &EsModuleInfo,
   ident: &IdentifierReference,
 ) -> Option<TypeRefResolution> {
+  if ident.reference_id.get().is_none()
+    && let Some(resolution) =
+      crate::js_doc::jsdoc_type_ref_resolution(module_info, &ident.name)
+  {
+    return resolution;
+  }
   let id = identifier_reference_to_id(module_info, ident);
   if let Some(symbol) = module_info.symbol_from_swc(&id) {
     return if let Some(file_dep) = symbol.file_dep() {

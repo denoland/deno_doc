@@ -23,12 +23,27 @@ lazy_static! {
   /// @tag name maybe_value
   static ref JS_DOC_TAG_NAMED_WITH_MAYBE_VALUE_RE: Regex = Regex::new(r"(?s)^\s*@(callback|template|typeparam|typeParam|event|fires|emits|listens)\s+([a-zA-Z_$]\S*)(?:\s+(?:-\s+)?(.+))?").unwrap();
   /// @tag {type} name maybe_value
-  static ref JS_DOC_TAG_NAMED_TYPED_RE: Regex = Regex::new(r"(?s)^\s*@(prop(?:erty)?|typedef)\s+\{([^}]+)\}\s+([a-zA-Z_$]\S*)(?:\s+(?:-\s+)?(.+))?").unwrap();
+  ///
+  /// The `{type}` is extracted separately (see [`split_jsdoc_type_and_doc`])
+  /// so that nested braces are handled correctly.
+  static ref JS_DOC_TAG_NAMED_TYPED_RE: Regex = Regex::new(r"(?s)^\s*@(prop(?:erty)?|typedef)\b(.*)$").unwrap();
+  /// name maybe_value
+  /// [name] maybe_value
+  /// [name=default] maybe_value
+  static ref JS_DOC_NAME_AND_MAYBE_VALUE_RE: Regex = Regex::new(r"(?s)^(?:\[\s*(?P<optionalName>[a-zA-Z_$][^\s=\]]*)(?:\s*=\s*[^\]]*)?\]|(?P<name>[a-zA-Z_$]\S*))(?:\s+(?:-\s+)?(?P<doc>.+))?").unwrap();
   /// @tag {type} name maybe_value
   /// @tag {type} [name] maybe_value
   /// @tag {type} [name=default] maybe_value
-  static ref JS_DOC_TAG_PARAM_RE: Regex = Regex::new(
-    r"(?s)^\s*@(?:param|arg(?:ument)?)(?:\s+\{(?P<type>[^}]+)\})?\s+(?:(?:\[(?P<nameWithDefault>[a-zA-Z_$]\S*?)(?:\s*=\s*(?P<default>[^]]+))?\])|(?P<name>[a-zA-Z_$]\S*))(?:\s+(?:-\s+)?(?P<doc>.+))?"
+  ///
+  /// The `{type}` is extracted separately (see [`split_jsdoc_type_and_doc`])
+  /// so that nested braces are handled correctly, and the rest is matched by
+  /// [`JS_DOC_PARAM_NAME_AND_MAYBE_VALUE_RE`].
+  static ref JS_DOC_TAG_PARAM_RE: Regex = Regex::new(r"(?s)^\s*@(?:param|arg(?:ument)?)\b(.*)$").unwrap();
+  /// name maybe_value
+  /// [name] maybe_value
+  /// [name=default] maybe_value
+  static ref JS_DOC_PARAM_NAME_AND_MAYBE_VALUE_RE: Regex = Regex::new(
+    r"(?s)^(?:(?:\[(?P<nameWithDefault>[a-zA-Z_$]\S*?)(?:\s*=\s*(?P<default>[^]]+))?\])|(?P<name>[a-zA-Z_$]\S*))(?:\s+(?:-\s+)?(?P<doc>.+))?"
   )
   .unwrap();
   /// @tag {maybe_type} maybe_value
@@ -37,8 +52,11 @@ lazy_static! {
   /// that nested braces are handled correctly; a `([^}]+)` capture would stop at
   /// the first `}` and truncate a type like `{DOMException & { name: "x" }}`.
   static ref JS_DOC_TAG_WITH_MAYBE_TYPE_AND_MAYBE_VALUE_RE: Regex = Regex::new(r"(?s)^\s*@(returns?|throws|exception)\b(.*)$").unwrap();
-  /// @tag {maybe_type} value
-  static ref JS_DOC_TAG_WITH_TYPE_AND_MAYBE_VALUE_RE: Regex = Regex::new(r"(?s)^\s*@(enum|extends|augments|this|type|default)\s+\{([^}]+)\}(?:\s+(.+))?").unwrap();
+  /// @tag {type} maybe_value
+  ///
+  /// The `{type}` is extracted separately (see [`split_jsdoc_type_and_doc`])
+  /// so that nested braces are handled correctly.
+  static ref JS_DOC_TAG_WITH_TYPE_AND_MAYBE_VALUE_RE: Regex = Regex::new(r"(?s)^\s*@(enum|extends|augments|this|type|default)\b(.*)$").unwrap();
 }
 
 /// Splits the remainder of a JSDoc tag (everything after the tag name) into an
@@ -74,8 +92,13 @@ fn split_jsdoc_type_and_doc(rest: &str) -> (Option<&str>, Option<&str>) {
   (None, if doc.is_empty() { None } else { Some(doc) })
 }
 
-fn make_ts_type(type_str: &str, module_info: &EsModuleInfo) -> TsTypeDef {
-  if let Some(mut parsed) = parse_jsdoc_type(module_info, type_str) {
+fn make_ts_type(
+  type_str: &str,
+  module_info: &EsModuleInfo,
+  type_params: &[String],
+) -> TsTypeDef {
+  if let Some(mut parsed) = parse_jsdoc_type(module_info, type_str, type_params)
+  {
     parsed.repr = type_str.to_string();
     parsed
   } else {
@@ -86,9 +109,140 @@ fn make_ts_type(type_str: &str, module_info: &EsModuleInfo) -> TsTypeDef {
   }
 }
 
+/// The names declared by the `@template` tags of a JSDoc comment, which are
+/// in scope for the types of all of its tags, e.g. `T` and `U` for
+/// `@template {string} T, U - description`.
+fn template_names(value: &str) -> Vec<String> {
+  let mut names = Vec::new();
+  for line in value.lines() {
+    let line = line.trim_start();
+    let Some(rest) = ["@template", "@typeparam", "@typeParam"]
+      .iter()
+      .find_map(|tag| line.strip_prefix(tag))
+      .filter(|rest| rest.starts_with(char::is_whitespace))
+    else {
+      continue;
+    };
+    let rest = match split_jsdoc_type_and_doc(rest) {
+      (Some(_), doc) => doc.unwrap_or(""),
+      (None, _) => rest.trim_start(),
+    };
+    for part in rest.split(',') {
+      let part = part.trim_start().trim_start_matches('[');
+      let name_len = part
+        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .unwrap_or(part.len());
+      if name_len == 0 {
+        break;
+      }
+      names.push(part[..name_len].to_string());
+      // Names are separated by commas; anything else after a name (its
+      // description, or a `[T=default]` default) ends the list.
+      if !part[name_len..].trim().is_empty() {
+        break;
+      }
+    }
+  }
+  names
+}
+
+/// Whether `name` is declared by a JSDoc `@typedef` or `@callback` tag in
+/// `module_info`, which in a JavaScript module declares a type alias.
+pub(crate) fn is_js_doc_type_alias(
+  module_info: &EsModuleInfo,
+  name: &str,
+) -> bool {
+  use std::cell::RefCell;
+  use std::collections::HashSet;
+  use std::rc::Rc;
+
+  // Holding the text keeps it alive, so another source can't be allocated at
+  // the same address and be mistaken for it.
+  type Cache = Option<(ModuleSpecifier, Arc<str>, Rc<HashSet<String>>)>;
+  thread_local! {
+    // Type references resolve one at a time, so remember the names of the
+    // module being documented rather than rescanning its comments for each.
+    static CACHE: RefCell<Cache> = const { RefCell::new(None) };
+  }
+
+  if !matches!(
+    module_info.media_type(),
+    MediaType::JavaScript | MediaType::Jsx | MediaType::Mjs | MediaType::Cjs
+  ) {
+    return false;
+  }
+  let source_text = module_info.source_text_info().text();
+  let names = CACHE.with(|cache| {
+    if let Some((specifier, text, names)) = &*cache.borrow()
+      && Arc::ptr_eq(text, source_text)
+      && specifier == module_info.specifier()
+    {
+      return names.clone();
+    }
+    let names = Rc::new(js_doc_type_alias_names(module_info));
+    *cache.borrow_mut() = Some((
+      module_info.specifier().clone(),
+      source_text.clone(),
+      names.clone(),
+    ));
+    names
+  });
+  names.contains(name)
+}
+
+/// The names declared by the `@typedef` and `@callback` tags in a module's
+/// JSDoc comments. Only the names are read; parsing the tags fully would
+/// resolve their types, which can depend on these names.
+fn js_doc_type_alias_names(
+  module_info: &EsModuleInfo,
+) -> std::collections::HashSet<String> {
+  let source_text = module_info.source_text();
+  let mut names = std::collections::HashSet::new();
+  for comment in module_info.comments() {
+    if !comment.is_block() {
+      continue;
+    }
+    let content_span = comment.content_span();
+    let comment_text =
+      &source_text[content_span.start as usize..content_span.end as usize];
+    if !comment_text.starts_with('*') {
+      continue;
+    }
+    let text = comment_text
+      .lines()
+      .map(|line| line.trim_start().trim_start_matches('*'))
+      .collect::<Vec<_>>()
+      .join("\n");
+    for (idx, _) in text.match_indices('@') {
+      let rest = &text[idx + 1..];
+      let (after_tag, is_typedef) =
+        if let Some(after_tag) = rest.strip_prefix("typedef") {
+          (after_tag, true)
+        } else if let Some(after_tag) = rest.strip_prefix("callback") {
+          (after_tag, false)
+        } else {
+          continue;
+        };
+      if !after_tag.starts_with(|c: char| c.is_whitespace() || c == '{') {
+        continue;
+      }
+      let after_type = if is_typedef {
+        split_jsdoc_type_and_doc(after_tag).1.unwrap_or("")
+      } else {
+        after_tag
+      };
+      if let Some(name) = after_type.split_whitespace().next() {
+        names.insert(name.to_string());
+      }
+    }
+  }
+  names
+}
+
 pub fn parse_jsdoc_type(
   module_info: &EsModuleInfo,
   type_str: &str,
+  type_params: &[String],
 ) -> Option<TsTypeDef> {
   let source = format!("type _temp = {type_str}");
   let specifier = ModuleSpecifier::parse("file:///jsdoc_type.ts").unwrap();
@@ -111,10 +265,102 @@ pub fn parse_jsdoc_type(
     type_alias,
   ) = type_alias
   {
-    Some(TsTypeDef::new(module_info, &type_alias.type_annotation))
+    let ts_type = &type_alias.type_annotation;
+    Some(with_jsdoc_type_scope(
+      module_info,
+      ts_type,
+      type_params,
+      || TsTypeDef::new(module_info, ts_type),
+    ))
   } else {
     None
   }
+}
+
+thread_local! {
+  /// While a JSDoc type is converted, the names in scope as its type
+  /// parameters. See [`jsdoc_type_ref_resolution`].
+  static JSDOC_TYPE_PARAMS: std::cell::RefCell<
+    Option<std::collections::HashSet<String>>,
+  > = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the type parameters of the JSDoc type `ts_type` in scope:
+/// those from `type_params` (the comment's `@template` tags) and those
+/// declared in the type itself.
+fn with_jsdoc_type_scope<R>(
+  module_info: &EsModuleInfo,
+  ts_type: &deno_ast::oxc::ast::ast::TSType,
+  type_params: &[String],
+  f: impl FnOnce() -> R,
+) -> R {
+  use deno_ast::oxc::ast::ast::TSTypeParameter;
+  use deno_ast::oxc::ast_visit::Visit;
+  use deno_ast::oxc::ast_visit::walk;
+
+  struct TypeParamCollector(std::collections::HashSet<String>);
+
+  impl<'a> Visit<'a> for TypeParamCollector {
+    fn visit_ts_type_parameter(&mut self, it: &TSTypeParameter<'a>) {
+      self.0.insert(it.name.name.to_string());
+      walk::walk_ts_type_parameter(self, it);
+    }
+  }
+
+  // without scope analysis, references can't be resolved against the module
+  if module_info.scoping().is_none() {
+    return f();
+  }
+  let mut collector = TypeParamCollector(type_params.iter().cloned().collect());
+  collector.visit_ts_type(ts_type);
+  let previous =
+    JSDOC_TYPE_PARAMS.with(|scope| scope.borrow_mut().replace(collector.0));
+  let result = f();
+  JSDOC_TYPE_PARAMS.with(|scope| *scope.borrow_mut() = previous);
+  result
+}
+
+/// A JSDoc type is parsed on its own, without scope analysis, so its
+/// identifiers aren't bound to anything in the module. Resolves a reference
+/// in one as it would resolve in TypeScript: type parameters (from the
+/// comment's `@template` tags or declared in the type itself) as type
+/// parameters, module-level declarations and imports as such, a JSDoc
+/// `@typedef` or `@callback` in a JavaScript module as local, and anything
+/// else as unresolved (`None`).
+///
+/// Returns `None` when no JSDoc type is being converted.
+pub(crate) fn jsdoc_type_ref_resolution(
+  module_info: &EsModuleInfo,
+  name: &str,
+) -> Option<Option<crate::ts_type::TypeRefResolution>> {
+  use crate::ts_type::TypeRefResolution;
+
+  let is_type_param = JSDOC_TYPE_PARAMS
+    .with(|scope| scope.borrow().as_ref().map(|names| names.contains(name)))?;
+  if is_type_param {
+    return Some(Some(TypeRefResolution::TypeParam {
+      declaring_name: None,
+      declaring_kind: None,
+    }));
+  }
+  let symbol = module_info.scoping().and_then(|scoping| {
+    let symbol_id = scoping.get_root_binding(name.into())?;
+    module_info.symbol_from_swc(&(name.to_string(), symbol_id.index() + 1))
+  });
+  if let Some(symbol) = symbol {
+    return Some(Some(if let Some(file_dep) = symbol.file_dep() {
+      TypeRefResolution::Import {
+        specifier: file_dep.specifier.clone(),
+        name: file_dep.name.maybe_name().map(|s| s.to_string()),
+      }
+    } else {
+      TypeRefResolution::Local
+    }));
+  }
+  if is_js_doc_type_alias(module_info, name) {
+    return Some(Some(TypeRefResolution::Local));
+  }
+  Some(None)
 }
 
 #[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq)]
@@ -131,6 +377,7 @@ impl JsDoc {
   }
 
   pub fn new(value: String, module_info: &EsModuleInfo) -> Self {
+    let type_params = template_names(&value);
     let mut tags = Vec::new();
     let mut doc_lines: Option<String> = None;
     let mut is_tag = false;
@@ -162,7 +409,11 @@ impl JsDoc {
                 description_override = Some(m.as_str().to_string());
               }
             } else {
-              tags.push(JsDocTag::new(current_tag, module_info));
+              tags.push(JsDocTag::parse(
+                current_tag,
+                module_info,
+                &type_params,
+              ));
             }
           }
         }
@@ -207,7 +458,7 @@ impl JsDoc {
           }
         }
       } else {
-        tags.push(JsDocTag::new(current_tag, module_info));
+        tags.push(JsDocTag::parse(current_tag, module_info, &type_params));
       }
     }
     let doc = if let Some(desc) = description_override {
@@ -342,6 +593,8 @@ pub enum JsDocTag {
   Property {
     name: Box<str>,
     ts_type: TsTypeDef,
+    #[serde(skip_serializing_if = "core::ops::Not::not", default)]
+    optional: bool,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     doc: Option<Box<str>>,
   },
@@ -423,6 +676,16 @@ pub enum JsDocTag {
 
 impl JsDocTag {
   pub fn new(value: String, module_info: &EsModuleInfo) -> Self {
+    Self::parse(value, module_info, &[])
+  }
+
+  /// Parses a tag whose types may refer to `type_params`, the names declared
+  /// by `@template` tags in the same comment.
+  pub(crate) fn parse(
+    value: String,
+    module_info: &EsModuleInfo,
+    type_params: &[String],
+  ) -> Self {
     if let Some(caps) = JS_DOC_TAG_WITHOUT_VALUE_RE.captures(&value) {
       let kind = caps.get(1).unwrap().as_str();
       match kind {
@@ -450,27 +713,32 @@ impl JsDocTag {
         "listens" => Self::Listens { name, doc },
         _ => unreachable!("kind unexpected: {}", kind),
       }
-    } else if let Some(caps) =
-      JS_DOC_TAG_WITH_TYPE_AND_MAYBE_VALUE_RE.captures(&value)
+    } else if let Some((kind, type_str, doc)) =
+      JS_DOC_TAG_WITH_TYPE_AND_MAYBE_VALUE_RE
+        .captures(&value)
+        .and_then(|caps| {
+          let kind = caps.get(1).unwrap().as_str();
+          let (type_str, doc) =
+            split_jsdoc_type_and_doc(caps.get(2).unwrap().as_str());
+          Some((kind, type_str?, doc))
+        })
     {
-      let kind = caps.get(1).unwrap().as_str();
-      let type_str = caps.get(2).unwrap().as_str();
-      let doc = caps.get(3).map(|m| m.as_str().into());
+      let doc = doc.map(|d| d.into());
       match kind {
         "enum" => Self::Enum {
-          ts_type: make_ts_type(type_str, module_info),
+          ts_type: make_ts_type(type_str, module_info, type_params),
           doc,
         },
         "extends" | "augments" => Self::Extends {
-          ts_type: make_ts_type(type_str, module_info),
+          ts_type: make_ts_type(type_str, module_info, type_params),
           doc,
         },
         "this" => Self::This {
-          ts_type: make_ts_type(type_str, module_info),
+          ts_type: make_ts_type(type_str, module_info, type_params),
           doc,
         },
         "type" => Self::TypeRef {
-          ts_type: make_ts_type(type_str, module_info),
+          ts_type: make_ts_type(type_str, module_info, type_params),
           doc,
         },
         "default" => Self::Default {
@@ -479,22 +747,39 @@ impl JsDocTag {
         },
         _ => unreachable!("kind unexpected: {}", kind),
       }
-    } else if let Some(caps) = JS_DOC_TAG_NAMED_TYPED_RE.captures(&value) {
-      let kind = caps.get(1).unwrap().as_str();
-      let type_str = caps.get(2).unwrap().as_str();
-      let name = caps.get(3).unwrap().as_str().into();
-      let doc = caps.get(4).map(|m| m.as_str().into());
+    } else if let Some((kind, type_str, name_caps)) =
+      JS_DOC_TAG_NAMED_TYPED_RE.captures(&value).and_then(|caps| {
+        let kind = caps.get(1).unwrap().as_str();
+        let (type_str, rest) =
+          split_jsdoc_type_and_doc(caps.get(2).unwrap().as_str());
+        let name_caps = JS_DOC_NAME_AND_MAYBE_VALUE_RE.captures(rest?)?;
+        // only `@typedef` may omit the type, in which case it is an object
+        // type described by `@property` tags
+        if type_str.is_none() && kind != "typedef" {
+          return None;
+        }
+        Some((kind, type_str, name_caps))
+      })
+    {
+      let optional_name = name_caps.name("optionalName");
+      let name = name_caps
+        .name("name")
+        .or(optional_name)
+        .unwrap()
+        .as_str()
+        .into();
+      let doc = name_caps.name("doc").map(|m| m.as_str().into());
+      let ts_type = type_str
+        .map(|type_str| make_ts_type(type_str, module_info, type_params))
+        .unwrap_or_else(|| TsTypeDef::keyword("object"));
       match kind {
         "prop" | "property" => Self::Property {
           name,
-          ts_type: make_ts_type(type_str, module_info),
+          ts_type,
+          optional: optional_name.is_some(),
           doc,
         },
-        "typedef" => Self::TypeDef {
-          name,
-          ts_type: make_ts_type(type_str, module_info),
-          doc,
-        },
+        "typedef" => Self::TypeDef { name, ts_type, doc },
         _ => unreachable!("kind unexpected: {}", kind),
       }
     } else if let Some(caps) = JS_DOC_TAG_WITH_MAYBE_VALUE_RE.captures(&value) {
@@ -528,7 +813,16 @@ impl JsDocTag {
         "description" => unreachable!("@description is handled earlier"),
         _ => unreachable!("kind unexpected: {}", kind),
       }
-    } else if let Some(caps) = JS_DOC_TAG_PARAM_RE.captures(&value) {
+    } else if let Some((type_str, caps)) =
+      JS_DOC_TAG_PARAM_RE.captures(&value).and_then(|caps| {
+        let (type_str, rest) =
+          split_jsdoc_type_and_doc(caps.get(1).unwrap().as_str());
+        Some((
+          type_str,
+          JS_DOC_PARAM_NAME_AND_MAYBE_VALUE_RE.captures(rest?)?,
+        ))
+      })
+    {
       let name_with_maybe_default = caps.name("nameWithDefault");
       let name = caps
         .name("name")
@@ -536,9 +830,7 @@ impl JsDocTag {
         .unwrap()
         .as_str()
         .into();
-      let ts_type = caps
-        .name("type")
-        .map(|m| make_ts_type(m.as_str(), module_info));
+      let ts_type = type_str.map(|t| make_ts_type(t, module_info, type_params));
       let default = caps.name("default").map(|m| m.as_str().into());
       let doc = caps.name("doc").map(|m| m.as_str().into());
       Self::Param {
@@ -554,7 +846,7 @@ impl JsDocTag {
       let kind = caps.get(1).unwrap().as_str();
       let rest = caps.get(2).map(|m| m.as_str()).unwrap_or("");
       let (type_str, doc) = split_jsdoc_type_and_doc(rest);
-      let ts_type = type_str.map(|t| make_ts_type(t, module_info));
+      let ts_type = type_str.map(|t| make_ts_type(t, module_info, type_params));
       let doc = doc.map(|d| d.into());
       match kind {
         "return" | "returns" => Self::Return { ts_type, doc },
@@ -635,7 +927,7 @@ mod tests {
         deno_graph::symbols::ModuleInfoRef::Esm(esm) => esm,
         _ => panic!("expected esm module"),
       };
-      parse_jsdoc_type(esm, input)
+      parse_jsdoc_type(esm, input, &[])
     })
   }
 
@@ -654,7 +946,6 @@ mod tests {
   ) -> serde_json::Value {
     let mut value = serde_json::json!({
       "typeName": name,
-      "resolution": { "kind": "typeParam" },
     });
     if let Some(tp) = type_params {
       value["typeParams"] = serde_json::json!(tp);
@@ -1704,6 +1995,7 @@ multi-line
           repr: "string".to_string(),
           kind: TsTypeDefKind::Unsupported
         },
+        optional: false,
         doc: None,
       })
       .unwrap(),

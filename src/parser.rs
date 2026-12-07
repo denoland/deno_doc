@@ -1,6 +1,7 @@
 // Copyright 2018-2024 the Deno authors. All rights reserved. MIT license.
 
 use deno_ast::JSStrExt;
+use deno_ast::MediaType;
 use deno_ast::oxc::ast::ast::BindingIdentifier;
 use deno_ast::oxc::ast::ast::BindingIdentifier as Ident;
 use deno_ast::oxc::ast::ast::BindingPattern;
@@ -16,7 +17,10 @@ use deno_ast::oxc::ast::ast::IdentifierReference;
 use deno_ast::oxc::ast::ast::ImportDeclarationSpecifier;
 use deno_ast::oxc::ast::ast::MethodDefinitionKind;
 use deno_ast::oxc::ast::ast::ModuleExportName;
+use deno_ast::oxc::ast::ast::ObjectExpression;
+use deno_ast::oxc::ast::ast::ObjectPropertyKind;
 use deno_ast::oxc::ast::ast::PropertyKey;
+use deno_ast::oxc::ast::ast::PropertyKind;
 use deno_ast::oxc::ast::ast::Statement;
 use deno_ast::oxc::ast::ast::TSEnumDeclaration as TsEnumDecl;
 use deno_ast::oxc::ast::ast::TSInterfaceDeclaration;
@@ -75,6 +79,7 @@ use crate::util::swc::get_text_info_location;
 use crate::util::swc::js_doc_for_range;
 use crate::util::swc::module_export_name_value;
 use crate::util::swc::module_js_doc_for_source;
+use crate::util::swc::type_declaring_js_docs_for_source;
 use crate::util::symbol::get_module_info;
 use crate::util::types::MethodKind;
 use crate::util::types::VarDeclKind;
@@ -227,11 +232,11 @@ impl<'a> DocParser<'a> {
             .iter()
             .flat_map(|symbol| {
               symbol.declarations.iter().flat_map(|decl| {
+                let mut locations = vec![decl.location.clone()];
                 if let Some(namespace) = decl.namespace_def() {
-                  walk_arc_symbols(&namespace.elements)
-                } else {
-                  vec![decl.location.clone()]
+                  locations.extend(walk_arc_symbols(&namespace.elements));
                 }
+                locations
               })
             })
             .collect()
@@ -241,11 +246,11 @@ impl<'a> DocParser<'a> {
           .declarations
           .iter()
           .flat_map(|decl| {
+            let mut locations = vec![decl.location.clone()];
             if let Some(namespace) = decl.namespace_def() {
-              walk_arc_symbols(&namespace.elements)
-            } else {
-              vec![decl.location.clone()]
+              locations.extend(walk_arc_symbols(&namespace.elements));
             }
+            locations
           })
           .collect::<Vec<_>>()
       })
@@ -260,12 +265,48 @@ impl<'a> DocParser<'a> {
       )?;
     }
 
+    for document in symbols_by_url.values_mut() {
+      self.apply_js_doc_types(&mut document.symbols);
+    }
+
     for (_, document) in &symbols_by_url {
       // TODO: jsdoc
       self.collect_diagnostics_for_symbols(&document.symbols);
     }
 
     Ok(symbols_by_url)
+  }
+
+  /// Applies the types declared in JSDoc to the declarations from JavaScript
+  /// modules, recursing into namespaces (such as a function's expando
+  /// properties).
+  fn apply_js_doc_types(&self, symbols: &mut [Arc<Symbol>]) {
+    for symbol in symbols {
+      let has_js_declaration = symbol
+        .declarations
+        .iter()
+        .any(|decl| self.js_module_info(&decl.location).is_some());
+      if !has_js_declaration {
+        continue;
+      }
+
+      for decl in &mut Arc::make_mut(symbol).declarations {
+        if let DeclarationDef::Namespace(namespace_def) = &mut decl.def {
+          self.apply_js_doc_types(&mut namespace_def.elements);
+        } else if let Some(module_info) = self.js_module_info(&decl.location) {
+          crate::js_doc_types::apply_js_doc_types(module_info, decl);
+        }
+      }
+    }
+  }
+
+  /// The module a declaration at `location` belongs to, if that module is
+  /// JavaScript and so declares its types in JSDoc.
+  fn js_module_info(&self, location: &Location) -> Option<&EsModuleInfo<'_>> {
+    let specifier = ModuleSpecifier::parse(&location.filename).ok()?;
+    let module_info = self.get_module_info(&specifier).ok()?.esm()?;
+    crate::js_doc_types::declares_types_in_js_doc(module_info.media_type())
+      .then_some(module_info)
   }
 
   fn resolve_references_for_nodes(
@@ -372,7 +413,6 @@ impl<'a> DocParser<'a> {
           use deno_graph::symbols::DefinitionKind;
           match first_def.kind {
             DefinitionKind::ExportStar(file_dep) => {
-              debug_assert_eq!(definitions.len(), 1);
               let specifier = self.resolve_dependency(
                 &file_dep.specifier,
                 first_def.module.specifier(),
@@ -392,6 +432,18 @@ impl<'a> DocParser<'a> {
                   .iter()
                   .find(|(name, _)| &name_path_item == name)
                 else {
+                  if let Some(esm) = export.module.esm()
+                    && let Some(member_symbol) = default_export_obj_member(
+                      esm,
+                      export_symbol,
+                      name_path_item,
+                    )
+                  {
+                    export_name = name_path_item;
+                    export_symbol = member_symbol;
+                    continue;
+                  }
+
                   let definitions = self
                     .root_symbol
                     .go_to_definitions(export.module, export_symbol)
@@ -432,11 +484,9 @@ impl<'a> DocParser<'a> {
           match first_def.kind {
             DefinitionKind::ExportStar(_) => {}
             DefinitionKind::Definition => {
-              if (star
-                || first_def.module.specifier() != module_info.specifier())
-                && definitions
-                  .iter()
-                  .any(|def| definition_location(def) == reference_def.target)
+              if definitions
+                .iter()
+                .any(|def| definition_location(def) == reference_def.target)
               {
                 let mut declarations = vec![];
                 for definition in &definitions {
@@ -512,7 +562,6 @@ impl<'a> DocParser<'a> {
             use deno_graph::symbols::DefinitionKind;
             match first_def.kind {
               DefinitionKind::ExportStar(file_dep) => {
-                debug_assert_eq!(definitions.len(), 1);
                 let def_location = definition_location(first_def);
                 let specifier = self.resolve_dependency(
                   &file_dep.specifier,
@@ -574,7 +623,17 @@ impl<'a> DocParser<'a> {
                   js_doc,
                   ns_def,
                 );
-                document.symbols.push(Arc::new(ns_symbol));
+                if let Some(existing) =
+                  document.symbols.iter_mut().find(|symbol| {
+                    !symbol.is_default && symbol.name == ns_symbol.name
+                  })
+                {
+                  Arc::make_mut(existing)
+                    .declarations
+                    .extend(ns_symbol.declarations);
+                } else {
+                  document.symbols.push(Arc::new(ns_symbol));
+                }
               }
               DefinitionKind::Definition => {}
             }
@@ -816,36 +875,48 @@ impl<'a> DocParser<'a> {
         && let Some(specifiers) = &import_decl.specifiers
       {
         for specifier in specifiers {
-          let (imported_name, original_name, src) = match specifier {
+          let (local, original_name) = match specifier {
             ImportDeclarationSpecifier::ImportSpecifier(named_specifier) => (
-              named_specifier.local.name.to_string(),
+              &named_specifier.local,
               Some(module_export_name_value(&named_specifier.imported)),
-              &import_decl.source.value,
             ),
             ImportDeclarationSpecifier::ImportDefaultSpecifier(
               default_specifier,
-            ) => (
-              default_specifier.local.name.to_string(),
-              Some("default".to_string()),
-              &import_decl.source.value,
-            ),
+            ) => (&default_specifier.local, Some("default".to_string())),
             ImportDeclarationSpecifier::ImportNamespaceSpecifier(
               namespace_specifier,
-            ) => (
-              namespace_specifier.local.name.to_string(),
-              None,
-              &import_decl.source.value,
-            ),
+            ) => (&namespace_specifier.local, None),
           };
 
-          let resolved_specifier =
-            self.resolve_dependency(&src.to_str_lossy(), referrer)?;
+          let resolved_specifier = self.resolve_dependency(
+            &import_decl.source.value.to_str_lossy(),
+            referrer,
+          )?;
+
+          let location = original_name
+            .as_ref()
+            .and_then(|_| {
+              module_info.symbol_from_swc(&binding_identifier_to_id(local))
+            })
+            .and_then(|symbol| {
+              self
+                .root_symbol
+                .go_to_definitions(ModuleInfoRef::Esm(module_info), symbol)
+                .find(|definition| {
+                  matches!(
+                    definition.kind,
+                    deno_graph::symbols::DefinitionKind::Definition
+                  )
+                })
+                .map(|definition| definition_location(&definition))
+            });
 
           imports.push(Import {
-            imported_name: imported_name.into_boxed_str(),
+            imported_name: local.name.to_string().into_boxed_str(),
             js_doc: js_doc.clone(),
             src: resolved_specifier.to_string(),
             original_name,
+            location,
           });
         }
       }
@@ -1151,6 +1222,14 @@ impl<'a> DocParser<'a> {
         .get_root_exported_deps(&child_symbol.unique_id())
         .is_none()
     );
+    self.get_non_exported_symbol_for_ast_symbol(module_info, child_symbol)
+  }
+
+  fn get_non_exported_symbol_for_ast_symbol(
+    &self,
+    module_info: ModuleInfoRef,
+    child_symbol: &GraphSymbol,
+  ) -> Option<Symbol> {
     let mut declarations = Vec::with_capacity(child_symbol.decls().len());
     let mut name: Option<Box<str>> = None;
     for decl in child_symbol.decls() {
@@ -1294,8 +1373,19 @@ impl<'a> DocParser<'a> {
     js_doc: JsDoc,
     location: Location,
   ) -> Option<Declaration> {
-    if let ExportDefaultDeclarationKind::ArrowFunctionExpression(arrow_expr) =
-      export_expr
+    if let ExportDefaultDeclarationKind::ObjectExpression(obj) = export_expr
+      && let Some(namespace_def) =
+        self.get_namespace_def_for_default_export_obj(module_info, obj)
+    {
+      Some(Declaration::namespace(
+        location,
+        DeclarationKind::Export,
+        js_doc,
+        namespace_def,
+      ))
+    } else if let ExportDefaultDeclarationKind::ArrowFunctionExpression(
+      arrow_expr,
+    ) = export_expr
     {
       let function_def =
         crate::function::arrow_to_function_def(module_info, arrow_expr);
@@ -1320,6 +1410,108 @@ impl<'a> DocParser<'a> {
         },
       ))
     }
+  }
+
+  fn get_namespace_def_for_default_export_obj(
+    &self,
+    module_info: &EsModuleInfo,
+    obj: &ObjectExpression,
+  ) -> Option<NamespaceDef> {
+    let members = object_lit_members(obj)?;
+    let mut elements = Vec::with_capacity(members.len());
+    let mut has_ident_member = false;
+    for (name, prop, member) in members {
+      let Some(js_doc) = js_doc_for_range(module_info, prop.span) else {
+        continue;
+      };
+      let location = get_location(module_info, prop.span.start);
+      let declarations = match member {
+        ObjectLitMember::Ident(ident) => {
+          let symbol = module_info
+            .symbol_from_swc(&identifier_reference_to_id(module_info, ident))?;
+          has_ident_member = true;
+          let declarations = self.decls_for_default_export_obj_member(
+            module_info,
+            symbol,
+            &name,
+            &prop.span,
+          );
+          if declarations.is_empty() {
+            vec![Declaration::variable(
+              location,
+              DeclarationKind::Export,
+              js_doc,
+              VariableDef {
+                ts_type: None,
+                kind: VarDeclKind::Const,
+              },
+            )]
+          } else {
+            declarations
+          }
+        }
+        ObjectLitMember::Method(function) => {
+          let function_def = crate::function::function_to_function_def(
+            module_info,
+            function,
+            None,
+          );
+          vec![Declaration::function(
+            location,
+            DeclarationKind::Export,
+            js_doc,
+            function_def,
+          )]
+        }
+        ObjectLitMember::Expr(expr) => {
+          let mut decl =
+            decl_from_expr(self, module_info, expr, location, js_doc);
+          decl.declaration_kind = DeclarationKind::Export;
+          vec![decl]
+        }
+      };
+      if !declarations.is_empty() {
+        elements.push(Arc::new(Symbol {
+          name: name.into_boxed_str(),
+          is_default: false,
+          declarations,
+        }));
+      }
+    }
+    if !has_ident_member {
+      return None;
+    }
+    Some(NamespaceDef { elements })
+  }
+
+  fn decls_for_default_export_obj_member(
+    &self,
+    module_info: &EsModuleInfo,
+    symbol: &GraphSymbol,
+    name: &str,
+    member_range: &SourceRange,
+  ) -> Vec<Declaration> {
+    let mut declarations = vec![];
+    for definition in self
+      .root_symbol
+      .go_to_definitions(ModuleInfoRef::Esm(module_info), symbol)
+    {
+      let mut decls = self.decls_for_maybe_node(
+        name,
+        definition.module,
+        definition.symbol,
+        definition.symbol_decl.maybe_node(),
+        Some(module_info),
+        module_info.specifier(),
+        Some(definition.symbol_decl),
+        Some(member_range),
+      );
+      for decl in &mut decls {
+        decl.declaration_kind = DeclarationKind::Export;
+      }
+      declarations.extend(decls);
+    }
+    declarations
   }
 
   fn get_decl_for_reference(
@@ -1386,6 +1578,7 @@ impl<'a> DocParser<'a> {
       };
 
     let mut handled_symbols = HashSet::new();
+    let mut default_reference_targets = HashSet::new();
     let exports = module_info.exports(&self.root_symbol);
 
     // deno_graph's export map only holds a single symbol per exported name,
@@ -1433,23 +1626,49 @@ impl<'a> DocParser<'a> {
       let mut declarations: Vec<Declaration> = vec![];
       let mut seen_declarations = HashSet::new();
 
+      let default_export_stmt = if export_name == "default" {
+        export
+          .module
+          .esm()
+          .and_then(|esm| find_default_export_ident_stmt(esm, original_range))
+      } else {
+        None
+      };
+
       for definition in definitions {
-        handled_symbols.insert(definition.symbol.unique_id());
-        let maybe_docs = self.decls_for_maybe_node(
-          export_name,
-          definition.module,
-          definition.symbol,
-          definition.symbol_decl.maybe_node(),
-          export.module.esm(),
-          export.module.specifier(),
-          Some(definition.symbol_decl),
-          Some(original_range),
-        );
+        let maybe_docs = if let Some(stmt) = default_export_stmt
+          && definition.module.specifier() == export.module.specifier()
+        {
+          let esm = export.module.esm().unwrap();
+          default_reference_targets.insert(definition.symbol.unique_id());
+          js_doc_for_range(esm, stmt.span)
+            .map(|js_doc| {
+              Declaration::reference(
+                get_location(esm, stmt.span.start),
+                js_doc,
+                ReferenceDef {
+                  target: definition_location(&definition),
+                },
+              )
+            })
+            .into_iter()
+            .collect()
+        } else {
+          handled_symbols.insert(definition.symbol.unique_id());
+          self.decls_for_maybe_node(
+            export_name,
+            definition.module,
+            definition.symbol,
+            definition.symbol_decl.maybe_node(),
+            export.module.esm(),
+            export.module.specifier(),
+            Some(definition.symbol_decl),
+            Some(original_range),
+          )
+        };
         for mut decl in maybe_docs {
           decl.declaration_kind = DeclarationKind::Export;
-          if seen_declarations
-            .insert((decl.location.clone(), decl.def.to_kind()))
-          {
+          if seen_declarations.insert(declaration_dedupe_key(&decl)) {
             declarations.push(decl);
           }
         }
@@ -1494,9 +1713,7 @@ impl<'a> DocParser<'a> {
             );
             for mut decl in maybe_docs {
               decl.declaration_kind = DeclarationKind::Export;
-              if seen_declarations
-                .insert((decl.location.clone(), decl.def.to_kind()))
-              {
+              if seen_declarations.insert(declaration_dedupe_key(&decl)) {
                 declarations.push(decl);
               }
             }
@@ -1547,9 +1764,7 @@ impl<'a> DocParser<'a> {
             );
             for mut decl in maybe_docs {
               decl.declaration_kind = DeclarationKind::Export;
-              if seen_declarations
-                .insert((decl.location.clone(), decl.def.to_kind()))
-              {
+              if seen_declarations.insert(declaration_dedupe_key(&decl)) {
                 declarations.push(decl);
               }
             }
@@ -1568,22 +1783,40 @@ impl<'a> DocParser<'a> {
 
     let is_ambient =
       exports.resolved.is_empty() && !module_has_import(module_info);
+
+    // In JavaScript files, types are declared via JSDoc `@typedef` and
+    // `@callback` tags, which TypeScript treats as exported type aliases.
+    if matches!(
+      module_info.media_type(),
+      MediaType::JavaScript | MediaType::Jsx | MediaType::Mjs | MediaType::Cjs
+    ) {
+      self.add_js_doc_type_aliases(module_info, is_ambient, &mut symbols);
+    }
+
     for child_id in module_info.module_symbol().child_ids() {
       let unique_id = UniqueSymbolId::new(module_info.module_id(), child_id);
       if !handled_symbols.insert(unique_id) {
         continue; // already handled
       }
-      if is_ambient
+      let child_symbol = module_info.symbol(child_id).unwrap();
+      let symbol = if default_reference_targets.contains(&unique_id) {
+        self.get_non_exported_symbol_for_ast_symbol(
+          ModuleInfoRef::Esm(module_info),
+          child_symbol,
+        )
+      } else if is_ambient
         || self.private
         || self.visibility.has_non_exported_public(&unique_id)
       {
-        let child_symbol = module_info.symbol(child_id).unwrap();
-        if let Some(symbol) = self.get_private_symbol_for_ast_symbol(
+        self.get_private_symbol_for_ast_symbol(
           ModuleInfoRef::Esm(module_info),
           child_symbol,
-        ) {
-          symbols.push(Arc::new(symbol));
-        }
+        )
+      } else {
+        None
+      };
+      if let Some(symbol) = symbol {
+        symbols.push(Arc::new(symbol));
       }
     }
 
@@ -1592,6 +1825,52 @@ impl<'a> DocParser<'a> {
       imports: vec![],
       symbols,
     })
+  }
+
+  fn add_js_doc_type_aliases(
+    &self,
+    module_info: &EsModuleInfo,
+    is_ambient: bool,
+    symbols: &mut Vec<Arc<Symbol>>,
+  ) {
+    let declaration_kind = if is_ambient {
+      DeclarationKind::Declare
+    } else {
+      DeclarationKind::Export
+    };
+    for (js_doc, pos) in type_declaring_js_docs_for_source(module_info) {
+      let location = get_location(module_info, pos);
+      for type_alias in
+        super::type_alias::type_aliases_from_js_doc(&js_doc, &location)
+      {
+        let declaration = Declaration::type_alias(
+          location.clone(),
+          declaration_kind,
+          type_alias.js_doc,
+          type_alias.def,
+        );
+        // a type can share its name with a value, but not with another type
+        if let Some(symbol) = symbols
+          .iter_mut()
+          .find(|symbol| *symbol.name == *type_alias.name)
+        {
+          if symbol.declarations.iter().all(|decl| {
+            matches!(
+              decl.def,
+              DeclarationDef::Function(_) | DeclarationDef::Variable(_)
+            )
+          }) {
+            Arc::make_mut(symbol).declarations.push(declaration);
+          }
+        } else {
+          symbols.push(Arc::new(Symbol {
+            name: type_alias.name,
+            is_default: false,
+            declarations: vec![declaration],
+          }));
+        }
+      }
+    }
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -2364,6 +2643,107 @@ fn parse_json_module_type(value: &serde_json::Value) -> TsTypeDef {
       }),
     },
   }
+}
+
+enum ObjectLitMember<'a> {
+  Ident(&'a IdentifierReference<'a>),
+  Method(&'a FnDecl<'a>),
+  Expr(&'a Expression<'a>),
+}
+
+fn object_lit_members<'a>(
+  obj: &'a ObjectExpression<'a>,
+) -> Option<
+  Vec<(
+    String,
+    &'a deno_ast::oxc::ast::ast::ObjectProperty<'a>,
+    ObjectLitMember<'a>,
+  )>,
+> {
+  fn prop_name(key: &PropertyKey) -> Option<String> {
+    match key {
+      PropertyKey::StaticIdentifier(ident) => Some(ident.name.to_string()),
+      PropertyKey::StringLiteral(str_) => {
+        Some(str_.value.to_str_lossy().into_owned())
+      }
+      _ => None,
+    }
+  }
+
+  obj
+    .properties
+    .iter()
+    .map(|obj_prop| {
+      let ObjectPropertyKind::ObjectProperty(prop) = obj_prop else {
+        return None;
+      };
+      if prop.kind != PropertyKind::Init || prop.computed {
+        return None;
+      }
+      let member = match &prop.value {
+        Expression::Identifier(ident) => ObjectLitMember::Ident(ident),
+        Expression::FunctionExpression(function) if prop.method => {
+          ObjectLitMember::Method(function)
+        }
+        expr => ObjectLitMember::Expr(expr),
+      };
+      Some((prop_name(&prop.key)?, &**prop, member))
+    })
+    .collect()
+}
+
+fn default_export_obj_member<'a>(
+  module_info: &'a EsModuleInfo,
+  symbol: &GraphSymbol,
+  name: &str,
+) -> Option<&'a GraphSymbol<'a>> {
+  symbol.decls().iter().find_map(|decl| {
+    let SymbolNodeRef::ExportDefaultExpr(export_expr) = decl.maybe_node()?
+    else {
+      return None;
+    };
+    let ExportDefaultDeclarationKind::ObjectExpression(obj) = export_expr
+    else {
+      return None;
+    };
+    object_lit_members(obj)?
+      .into_iter()
+      .find_map(|(member_name, _, member)| match member {
+        ObjectLitMember::Ident(ident) if member_name == name => module_info
+          .symbol_from_swc(&identifier_reference_to_id(module_info, ident)),
+        _ => None,
+      })
+  })
+}
+
+/// The `export default <ident>` statement spanning `stmt_range`, the range
+/// deno_graph gives the declaration of such a default export.
+fn find_default_export_ident_stmt<'a>(
+  module_info: &EsModuleInfo<'a>,
+  stmt_range: &SourceRange,
+) -> Option<&'a ExportDefaultDeclaration<'a>> {
+  module_info.statements().iter().find_map(|stmt| match stmt {
+    Statement::ExportDefaultDeclaration(n)
+      if n.span == *stmt_range
+        && matches!(
+          &n.declaration,
+          ExportDefaultDeclarationKind::Identifier(_)
+        ) =>
+    {
+      Some(&**n)
+    }
+    _ => None,
+  })
+}
+
+fn declaration_dedupe_key(
+  decl: &Declaration,
+) -> (Location, crate::node::DocNodeKind) {
+  let location = decl
+    .reference_def()
+    .map(|reference_def| reference_def.target.clone())
+    .unwrap_or_else(|| decl.location.clone());
+  (location, decl.def.to_kind())
 }
 
 fn module_has_import(module_info: &EsModuleInfo) -> bool {
