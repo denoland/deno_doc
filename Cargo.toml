@@ -86,9 +86,3 @@ codegen-units = 1
 incremental = true
 lto = true
 opt-level = "s"
-
-[patch."https://github.com/nathanwhit/deno_ast"]
-deno_ast = { path = "../deno_ast" }
-
-[patch."https://github.com/nathanwhit/deno_graph"]
-deno_graph = { path = "../deno_graph" }

@@ -956,10 +956,7 @@ fn resolve_type_ref(
                 .and_then(|scope_id| {
                   scoping.find_binding(scope_id, ident.name.as_str().into())
                 });
-              match outer {
-                Some(outer) => symbol_id = outer,
-                None => return None,
-              }
+              symbol_id = outer?;
             }
             id = (ident.name.to_string(), symbol_id.index() + 1);
             Some(symbol_id)
