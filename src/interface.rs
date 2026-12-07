@@ -89,7 +89,11 @@ pub fn property_key_name(key: &deno_ast::oxc::ast::ast::PropertyKey) -> String {
     PropertyKey::StaticNumericLiteral(n) | PropertyKey::NumericLiteral(n) => {
       n.value.to_string()
     }
-    _ => "[UNSUPPORTED]".to_string(),
+    // other computed keys (ex. `[Symbol.iterator]`, `[core.$brand]`)
+    _ => key
+      .as_expression()
+      .map(expr_to_name)
+      .unwrap_or_else(|| "[UNSUPPORTED]".to_string()),
   }
 }
 

@@ -473,11 +473,7 @@ impl TsTypeDef {
             module_info,
             ts_method_sig.type_parameters.as_deref(),
           );
-          let name = ts_method_sig
-            .key
-            .static_name()
-            .map(|name| name.as_js_str().to_string_lossy())
-            .unwrap_or_else(|| "[UNSUPPORTED]".to_string());
+          let name = crate::interface::property_key_name(&ts_method_sig.key);
           let location = get_location(module_info, ts_method_sig.span.start);
           let method_def = MethodDef {
             name,
@@ -495,11 +491,7 @@ impl TsTypeDef {
         TSSignature::TSPropertySignature(ts_prop_sig) => {
           let js_doc =
             js_doc_for_range(module_info, ts_prop_sig.span).unwrap_or_default();
-          let name = ts_prop_sig
-            .key
-            .static_name()
-            .map(|name| name.as_js_str().to_string_lossy())
-            .unwrap_or_else(|| "[UNSUPPORTED]".to_string());
+          let name = crate::interface::property_key_name(&ts_prop_sig.key);
 
           let ts_type = ts_prop_sig
             .type_annotation

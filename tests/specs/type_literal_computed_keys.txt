@@ -1,0 +1,322 @@
+# mod.ts
+export const brand: unique symbol = Symbol("brand");
+const ns = { brand };
+
+export type A = {
+  [brand]: true;
+  [ns.brand]: string;
+  readonly [Symbol.toStringTag]: string;
+  [Symbol.iterator](): Iterator<number>;
+};
+
+export interface B {
+  [ns.brand]: number;
+  [Symbol.asyncIterator](): AsyncIterator<number>;
+}
+
+# diagnostics
+error[private-type-ref]: public type 'A' references private type 'ns'
+ --> /mod.ts:4:1
+  | 
+4 | export type A = {
+  | ^
+  = hint: make the referenced type public or remove the reference
+  | 
+2 | const ns = { brand };
+  |       - this is the referenced type
+  | 
+
+  info: to ensure documentation is complete all types that are exposed in the public API must be public
+
+
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+ --> /mod.ts:1:14
+  | 
+1 | export const brand: unique symbol = Symbol("brand");
+  |              ^
+
+
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+ --> /mod.ts:4:13
+  | 
+4 | export type A = {
+  |             ^
+
+
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+  --> /mod.ts:11:18
+   | 
+11 | export interface B {
+   |                  ^
+
+
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+  --> /mod.ts:12:3
+   | 
+12 |   [ns.brand]: number;
+   |   ^
+
+
+error[missing-jsdoc]: exported symbol is missing JSDoc documentation
+  --> /mod.ts:13:3
+   | 
+13 |   [Symbol.asyncIterator](): AsyncIterator<number>;
+   |   ^
+
+# output.txt
+Defined in file:///mod.ts:0:14
+
+const brand: unique symbol
+
+Defined in file:///mod.ts:1:7
+
+private const ns: { brand; }
+
+Defined in file:///mod.ts:10:1
+
+interface B
+
+  [[ns.brand]]: number
+  [[Symbol.asyncIterator]](): AsyncIterator<number>
+
+Defined in file:///mod.ts:3:1
+
+type A
+
+  [brand]: true
+  [[ns.brand]]: string
+  readonly [[Symbol.toStringTag]]: string
+  [[Symbol.iterator]](): Iterator<number>
+
+
+# output.json
+{
+  "symbols": [
+    {
+      "name": "brand",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 0,
+            "col": 13,
+            "byteIndex": 13
+          },
+          "declarationKind": "export",
+          "kind": "variable",
+          "def": {
+            "tsType": {
+              "kind": "typeOperator",
+              "value": {
+                "operator": "unique",
+                "tsType": {
+                  "repr": "symbol",
+                  "kind": "keyword",
+                  "value": "symbol"
+                }
+              }
+            },
+            "kind": "const"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 3,
+            "col": 0,
+            "byteIndex": 76
+          },
+          "declarationKind": "export",
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "kind": "typeLiteral",
+              "value": {
+                "methods": [
+                  {
+                    "name": "[Symbol.iterator]",
+                    "kind": "method",
+                    "location": {
+                      "filename": "file:///mod.ts",
+                      "line": 7,
+                      "col": 2,
+                      "byteIndex": 176
+                    },
+                    "params": [],
+                    "computed": true,
+                    "returnType": {
+                      "repr": "Iterator",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeParams": [
+                          {
+                            "repr": "number",
+                            "kind": "keyword",
+                            "value": "number"
+                          }
+                        ],
+                        "typeName": "Iterator"
+                      }
+                    }
+                  }
+                ],
+                "properties": [
+                  {
+                    "name": "brand",
+                    "location": {
+                      "filename": "file:///mod.ts",
+                      "line": 4,
+                      "col": 2,
+                      "byteIndex": 96
+                    },
+                    "computed": true,
+                    "tsType": {
+                      "repr": "true",
+                      "kind": "literal",
+                      "value": {
+                        "kind": "boolean",
+                        "boolean": true
+                      }
+                    }
+                  },
+                  {
+                    "name": "[ns.brand]",
+                    "location": {
+                      "filename": "file:///mod.ts",
+                      "line": 5,
+                      "col": 2,
+                      "byteIndex": 113
+                    },
+                    "computed": true,
+                    "tsType": {
+                      "repr": "string",
+                      "kind": "keyword",
+                      "value": "string"
+                    }
+                  },
+                  {
+                    "name": "[Symbol.toStringTag]",
+                    "location": {
+                      "filename": "file:///mod.ts",
+                      "line": 6,
+                      "col": 2,
+                      "byteIndex": 135
+                    },
+                    "readonly": true,
+                    "computed": true,
+                    "tsType": {
+                      "repr": "string",
+                      "kind": "keyword",
+                      "value": "string"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "B",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 10,
+            "col": 0,
+            "byteIndex": 219
+          },
+          "declarationKind": "export",
+          "kind": "interface",
+          "def": {
+            "methods": [
+              {
+                "name": "[Symbol.asyncIterator]",
+                "kind": "method",
+                "location": {
+                  "filename": "file:///mod.ts",
+                  "line": 12,
+                  "col": 2,
+                  "byteIndex": 264
+                },
+                "params": [],
+                "computed": true,
+                "returnType": {
+                  "repr": "AsyncIterator",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeParams": [
+                      {
+                        "repr": "number",
+                        "kind": "keyword",
+                        "value": "number"
+                      }
+                    ],
+                    "typeName": "AsyncIterator"
+                  }
+                }
+              }
+            ],
+            "properties": [
+              {
+                "name": "[ns.brand]",
+                "location": {
+                  "filename": "file:///mod.ts",
+                  "line": 11,
+                  "col": 2,
+                  "byteIndex": 242
+                },
+                "computed": true,
+                "tsType": {
+                  "repr": "number",
+                  "kind": "keyword",
+                  "value": "number"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ns",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 1,
+            "col": 6,
+            "byteIndex": 59
+          },
+          "declarationKind": "private",
+          "kind": "variable",
+          "def": {
+            "tsType": {
+              "kind": "typeLiteral",
+              "value": {
+                "properties": [
+                  {
+                    "name": "brand",
+                    "location": {
+                      "filename": "file:///mod.ts",
+                      "line": 1,
+                      "col": 13,
+                      "byteIndex": 66
+                    }
+                  }
+                ]
+              }
+            },
+            "kind": "const"
+          }
+        }
+      ]
+    }
+  ]
+}
