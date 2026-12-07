@@ -13,9 +13,9 @@ use crate::params::formal_params_to_param_defs;
 use crate::params::prop_name_to_string;
 use crate::ts_type_param::TsTypeParamDef;
 use crate::ts_type_param::maybe_type_param_decl_to_type_param_defs;
-use crate::util::swc::get_location;
-use crate::util::swc::is_false;
-use crate::util::swc::js_doc_for_range;
+use crate::util::ast::get_location;
+use crate::util::ast::is_false;
+use crate::util::ast::js_doc_for_range;
 use crate::util::types::MethodKind;
 use crate::util::types::VarDeclKind;
 use deno_ast::JSStrExt;
@@ -52,8 +52,8 @@ impl Serialize for TruePlusMinus {
   ) -> Result<S::Ok, S::Error> {
     match self {
       TruePlusMinus::True => serializer.serialize_bool(true),
-      TruePlusMinus::Plus => serializer.serialize_str("plus"),
-      TruePlusMinus::Minus => serializer.serialize_str("minus"),
+      TruePlusMinus::Plus => serializer.serialize_str("+"),
+      TruePlusMinus::Minus => serializer.serialize_str("-"),
     }
   }
 }
@@ -68,7 +68,7 @@ impl<'de> Deserialize<'de> for TruePlusMinus {
       type Value = TruePlusMinus;
 
       fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("true, \"plus\", or \"minus\"")
+        f.write_str("one of '+', '-', true")
       }
 
       fn visit_bool<E: de::Error>(self, v: bool) -> Result<TruePlusMinus, E> {
@@ -81,8 +81,9 @@ impl<'de> Deserialize<'de> for TruePlusMinus {
 
       fn visit_str<E: de::Error>(self, v: &str) -> Result<TruePlusMinus, E> {
         match v {
-          "plus" => Ok(TruePlusMinus::Plus),
-          "minus" => Ok(TruePlusMinus::Minus),
+          "+" => Ok(TruePlusMinus::Plus),
+          "-" => Ok(TruePlusMinus::Minus),
+          "true" => Ok(TruePlusMinus::True),
           _ => Err(E::custom(format!("unknown value: {}", v))),
         }
       }

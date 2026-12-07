@@ -19,8 +19,8 @@ use crate::ts_type::PropertyDef;
 use crate::ts_type::TsTypeDef;
 use crate::ts_type_param::TsTypeParamDef;
 use crate::ts_type_param::maybe_type_param_decl_to_type_param_defs;
-use crate::util::swc::get_location;
-use crate::util::swc::js_doc_for_range;
+use crate::util::ast::get_location;
+use crate::util::ast::js_doc_for_range;
 use crate::util::types::MethodKind;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

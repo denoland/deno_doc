@@ -29,9 +29,9 @@ use crate::ts_type::infer_ts_type_from_expr;
 use crate::ts_type::maybe_type_param_instantiation_to_type_defs;
 use crate::ts_type_param::TsTypeParamDef;
 use crate::ts_type_param::maybe_type_param_decl_to_type_param_defs;
-use crate::util::swc::get_location;
-use crate::util::swc::is_false;
-use crate::util::swc::js_doc_for_range;
+use crate::util::ast::get_location;
+use crate::util::ast::is_false;
+use crate::util::ast::js_doc_for_range;
 use crate::util::types::Accessibility;
 use crate::util::types::MethodKind;
 use crate::util::types::VarDeclKind;
@@ -283,6 +283,10 @@ pub fn class_to_class_def(
 
         Some(string_path)
       }
+      // `a["b"]` and `a[b]` have no dotted path (as with swc, which only
+      // followed identifier properties)
+      Expression::ComputedMemberExpression(_)
+      | Expression::PrivateFieldExpression(_) => None,
       _ => None,
     }
   }
@@ -302,10 +306,9 @@ pub fn class_to_class_def(
 
   for member in &class.body.body {
     match member {
-      ClassElement::MethodDefinition(method_def)
-        if method_def.kind == MethodDefinitionKind::Constructor =>
+      ClassElement::MethodDefinition(ctor)
+        if ctor.kind == MethodDefinitionKind::Constructor =>
       {
-        let ctor = method_def;
         if let Some(ctor_js_doc) = js_doc_for_range(module_info, ctor.span()) {
           let constructor_name = prop_name_to_string(module_info, &ctor.key);
 
@@ -348,12 +351,16 @@ pub fn class_to_class_def(
         }
       }
       ClassElement::MethodDefinition(class_method) => {
+        if class_method.key.is_private_identifier() {
+          continue;
+        }
         if let Some(method_js_doc) =
           js_doc_for_range(module_info, class_method.span())
         {
           let method_name = prop_name_to_string(module_info, &class_method.key);
           let mut fn_def =
             function_to_function_def(module_info, &class_method.value, None);
+          // the decorators are on the method, not the function, in oxc
           fn_def.decorators =
             decorators_to_defs(module_info, &class_method.decorators);
           let method_def = ClassMethodDef {
@@ -415,23 +422,19 @@ pub fn class_to_class_def(
       ClassElement::TSIndexSignature(ts_index_sig) => {
         if let Some(js_doc) = js_doc_for_range(module_info, ts_index_sig.span())
         {
-          let mut params = vec![];
-          {
-            let param = &ts_index_sig.parameter;
-            let ts_type = Some(TsTypeDef::new(
+          // unlike swc, oxc parses exactly one index signature parameter
+          let param = &ts_index_sig.parameter;
+          let params = vec![ParamDef {
+            pattern: ParamPatternDef::Identifier {
+              name: param.name.to_string(),
+              optional: false,
+            },
+            decorators: Box::new([]),
+            ts_type: Some(TsTypeDef::new(
               module_info,
               &param.type_annotation.type_annotation,
-            ));
-            let param_def = ParamDef {
-              pattern: ParamPatternDef::Identifier {
-                name: param.name.to_string(),
-                optional: false,
-              },
-              decorators: Box::new([]),
-              ts_type,
-            };
-            params.push(param_def);
-          }
+            )),
+          }];
 
           let ts_type = Some(TsTypeDef::new(
             module_info,
@@ -448,7 +451,9 @@ pub fn class_to_class_def(
           index_signatures.push(index_sig_def);
         }
       }
-      _ => {}
+      // TODO(bartlomieju): private methods and properties (`#foo`) are
+      // skipped above
+      ClassElement::StaticBlock(_) | ClassElement::AccessorProperty(_) => {}
     }
   }
 

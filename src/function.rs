@@ -6,7 +6,7 @@ use crate::params::param_to_param_def;
 use crate::ts_type::TsTypeDef;
 use crate::ts_type_param::TsTypeParamDef;
 use crate::ts_type_param::maybe_type_param_decl_to_type_param_defs;
-use crate::util::swc::is_false;
+use crate::util::ast::is_false;
 use deno_ast::oxc::ast::ast::ArrowFunctionBody;
 use deno_ast::oxc::ast::ast::Function;
 use deno_ast::oxc::ast::ast::ReturnStatement;
@@ -77,8 +77,6 @@ pub fn function_to_function_def(
 
   let has_body = function.body.is_some();
 
-  let decorators = Box::new([]);
-
   FunctionDef {
     def_name,
     params,
@@ -87,7 +85,9 @@ pub fn function_to_function_def(
     is_async: function.r#async,
     is_generator: function.generator,
     type_params,
-    decorators,
+    // oxc keeps a class method's decorators on its `MethodDefinition`, not
+    // on the `Function`, so the caller fills these in when there are any
+    decorators: Box::new([]),
   }
 }
 
@@ -245,6 +245,25 @@ fn get_return_stmt_with_arg_from_stmt<'a>(
     | Statement::DebuggerStatement(_)
     | Statement::ExpressionStatement(_)
     | Statement::EmptyStatement(_) => None,
-    _ => None,
+    // declarations can't contain a return of the enclosing function
+    Statement::VariableDeclaration(_)
+    | Statement::FunctionDeclaration(_)
+    | Statement::ClassDeclaration(_)
+    | Statement::TSTypeAliasDeclaration(_)
+    | Statement::TSInterfaceDeclaration(_)
+    | Statement::TSEnumDeclaration(_)
+    | Statement::TSExternalModuleDeclaration(_)
+    | Statement::TSNamespaceDeclaration(_)
+    | Statement::TSGlobalDeclaration(_)
+    | Statement::TSImportEqualsDeclaration(_) => None,
+    // module declarations are only valid at the top level of a module
+    Statement::ImportDeclaration(_)
+    | Statement::ExportAllDeclaration(_)
+    | Statement::ExportDefaultDeclaration(_)
+    | Statement::ExportDeclaration(_)
+    | Statement::ExportNamedDeclaration(_)
+    | Statement::ExportFromDeclaration(_)
+    | Statement::TSExportAssignment(_)
+    | Statement::TSNamespaceExportDeclaration(_) => None,
   }
 }

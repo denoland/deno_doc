@@ -1,7 +1,7 @@
 // Copyright 2018-2024 the Deno authors. All rights reserved. MIT license.
 
 use crate::node::Location;
-use crate::util::swc::get_location;
+use crate::util::ast::get_location;
 
 use deno_ast::oxc::ast::ast::Decorator;
 use deno_ast::oxc::ast::ast::Expression;
