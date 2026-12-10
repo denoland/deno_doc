@@ -403,8 +403,8 @@ impl GenerateCtx {
                     .and_then(|def| def.ts_type.as_ref())
                     .map(|ts_type| ts_type.kind.clone())
                   {
-                    declaration.def =
-                      DeclarationDef::Function(crate::function::FunctionDef {
+                    declaration.def = DeclarationDef::Function(Box::new(
+                      crate::function::FunctionDef {
                         def_name: None,
                         params: fn_or_constructor.params,
                         return_type: Some(fn_or_constructor.ts_type),
@@ -413,7 +413,8 @@ impl GenerateCtx {
                         is_generator: false,
                         type_params: fn_or_constructor.type_params,
                         decorators: Box::new([]),
-                      });
+                      },
+                    ));
                   }
                 }
               }

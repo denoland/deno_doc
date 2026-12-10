@@ -2550,7 +2550,7 @@ fn parse_json_module_symbol(
         "default".into(),
         true,
         Location {
-          filename: specifier.to_string().into_boxed_str(),
+          filename: crate::node::shared_filename(specifier.as_str()),
           col: 0,
           line: 0,
           byte_index: 0,

@@ -154,7 +154,7 @@ pub fn get_text_info_location(
     text_info.line_and_column_display_with_indent_width(pos, 2);
   let byte_index = pos.as_byte_index(text_info.range().start);
   Location {
-    filename: specifier.into(),
+    filename: crate::node::shared_filename(specifier),
     line: line_and_column_index.line_number - 1,
     col: line_and_column_index.column_number - 1,
     byte_index,
