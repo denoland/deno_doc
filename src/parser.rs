@@ -470,6 +470,7 @@ impl<'a> DocParser<'a> {
                   declarations.extend(decls);
                 }
                 if !declarations.is_empty() {
+                  declarations.shrink_to_fit();
                   return Ok(Some(Some(Symbol {
                     name: export_name.as_str().into(),
                     is_default: export_name == "default",
@@ -1169,6 +1170,7 @@ impl<'a> DocParser<'a> {
         declarations.extend(decls);
       }
       if !declarations.is_empty() {
+        declarations.shrink_to_fit();
         elements.push(Arc::new(Symbol {
           name: export_name.as_str().into(),
           is_default: export_name == "default",
@@ -1291,6 +1293,7 @@ impl<'a> DocParser<'a> {
     }
     let name = name.unwrap_or_else(|| "".into());
     let is_default = &*name == "default";
+    declarations.shrink_to_fit();
     Some(Symbol {
       name,
       is_default,
@@ -1419,7 +1422,7 @@ impl<'a> DocParser<'a> {
         continue;
       };
       let location = get_location(module_info, prop.start());
-      let declarations = match member {
+      let mut declarations = match member {
         ObjectLitMember::Ident(ident) => {
           let symbol = module_info.symbol_from_swc(&ident.to_id())?;
           has_ident_member = true;
@@ -1464,6 +1467,7 @@ impl<'a> DocParser<'a> {
         }
       };
       if !declarations.is_empty() {
+        declarations.shrink_to_fit();
         elements.push(Arc::new(Symbol {
           name: name.into_boxed_str(),
           is_default: false,
@@ -1766,6 +1770,7 @@ impl<'a> DocParser<'a> {
       }
 
       if !declarations.is_empty() {
+        declarations.shrink_to_fit();
         symbols.push(Arc::new(Symbol {
           name: export_name.as_str().into(),
           is_default: export_name == "default",
