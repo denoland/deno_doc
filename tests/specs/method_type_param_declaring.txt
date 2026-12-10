@@ -1,0 +1,462 @@
+# mod.ts
+/** A class. */
+export class A {
+  /** A method with a type parameter. */
+  m<S>(x: Array<S>): S {
+    return x[0];
+  }
+}
+/** An interface. */
+export interface I {
+  /** A method with a type parameter. */
+  m<S>(x: S): S;
+}
+/** A type literal method. */
+export type T = {
+  m<S>(x: S): S;
+};
+/** A generic function type. */
+export type G = <S>(x: S) => S;
+/** A generic arrow function. */
+export const f = <S>(x: S): S => x;
+/** A function. */
+export function g<S>(x: S): S {
+  return x;
+}
+
+# output.txt
+Defined in file:///mod.ts:19:14
+
+function f<S>(x: S): S
+  A generic arrow function.
+
+Defined in file:///mod.ts:21:1
+
+function g<S>(x: S): S
+  A function.
+
+Defined in file:///mod.ts:1:1
+
+class A
+  A class.
+
+  m(x: Array<S>): S
+    A method with a type parameter.
+
+Defined in file:///mod.ts:8:1
+
+interface I
+  An interface.
+
+  m(x: S): S
+    A method with a type parameter.
+
+Defined in file:///mod.ts:17:1
+
+type G = (x: S) => S
+  A generic function type.
+
+Defined in file:///mod.ts:13:1
+
+type T
+  A type literal method.
+
+  m(x: S): S
+
+
+# output.json
+{
+  "symbols": [
+    {
+      "name": "A",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 1,
+            "col": 0,
+            "byteIndex": 16
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A class."
+          },
+          "kind": "class",
+          "def": {
+            "methods": [
+              {
+                "jsDoc": {
+                  "doc": "A method with a type parameter."
+                },
+                "name": "m",
+                "kind": "method",
+                "functionDef": {
+                  "params": [
+                    {
+                      "kind": "identifier",
+                      "name": "x",
+                      "optional": false,
+                      "tsType": {
+                        "repr": "Array",
+                        "kind": "typeRef",
+                        "value": {
+                          "typeParams": [
+                            {
+                              "repr": "S",
+                              "kind": "typeRef",
+                              "value": {
+                                "typeName": "S",
+                                "resolution": {
+                                  "kind": "typeParam",
+                                  "declaringName": "m",
+                                  "declaringKind": "method"
+                                }
+                              }
+                            }
+                          ],
+                          "typeName": "Array"
+                        }
+                      }
+                    }
+                  ],
+                  "returnType": {
+                    "repr": "S",
+                    "kind": "typeRef",
+                    "value": {
+                      "typeName": "S",
+                      "resolution": {
+                        "kind": "typeParam",
+                        "declaringName": "m",
+                        "declaringKind": "method"
+                      }
+                    }
+                  },
+                  "hasBody": true,
+                  "typeParams": [
+                    {
+                      "name": "S"
+                    }
+                  ]
+                },
+                "location": {
+                  "filename": "file:///mod.ts",
+                  "line": 3,
+                  "col": 2,
+                  "byteIndex": 76
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "I",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 8,
+            "col": 0,
+            "byteIndex": 143
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "An interface."
+          },
+          "kind": "interface",
+          "def": {
+            "methods": [
+              {
+                "name": "m",
+                "jsDoc": {
+                  "doc": "A method with a type parameter."
+                },
+                "kind": "method",
+                "location": {
+                  "filename": "file:///mod.ts",
+                  "line": 10,
+                  "col": 2,
+                  "byteIndex": 207
+                },
+                "params": [
+                  {
+                    "kind": "identifier",
+                    "name": "x",
+                    "optional": false,
+                    "tsType": {
+                      "repr": "S",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "S",
+                        "resolution": {
+                          "kind": "typeParam",
+                          "declaringName": "m",
+                          "declaringKind": "method"
+                        }
+                      }
+                    }
+                  }
+                ],
+                "returnType": {
+                  "repr": "S",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "S",
+                    "resolution": {
+                      "kind": "typeParam",
+                      "declaringName": "m",
+                      "declaringKind": "method"
+                    }
+                  }
+                },
+                "typeParams": [
+                  {
+                    "name": "S"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "T",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 13,
+            "col": 0,
+            "byteIndex": 254
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A type literal method."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "kind": "typeLiteral",
+              "value": {
+                "methods": [
+                  {
+                    "name": "m",
+                    "kind": "method",
+                    "location": {
+                      "filename": "file:///mod.ts",
+                      "line": 14,
+                      "col": 2,
+                      "byteIndex": 274
+                    },
+                    "params": [
+                      {
+                        "kind": "identifier",
+                        "name": "x",
+                        "optional": false,
+                        "tsType": {
+                          "repr": "S",
+                          "kind": "typeRef",
+                          "value": {
+                            "typeName": "S",
+                            "resolution": {
+                              "kind": "typeParam"
+                            }
+                          }
+                        }
+                      }
+                    ],
+                    "returnType": {
+                      "repr": "S",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "S",
+                        "resolution": {
+                          "kind": "typeParam"
+                        }
+                      }
+                    },
+                    "typeParams": [
+                      {
+                        "name": "S"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "G",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 17,
+            "col": 0,
+            "byteIndex": 324
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A generic function type."
+          },
+          "kind": "typeAlias",
+          "def": {
+            "tsType": {
+              "kind": "fnOrConstructor",
+              "value": {
+                "constructor": false,
+                "tsType": {
+                  "repr": "S",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "S",
+                    "resolution": {
+                      "kind": "typeParam"
+                    }
+                  }
+                },
+                "params": [
+                  {
+                    "kind": "identifier",
+                    "name": "x",
+                    "optional": false,
+                    "tsType": {
+                      "repr": "S",
+                      "kind": "typeRef",
+                      "value": {
+                        "typeName": "S",
+                        "resolution": {
+                          "kind": "typeParam"
+                        }
+                      }
+                    }
+                  }
+                ],
+                "typeParams": [
+                  {
+                    "name": "S"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "f",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 19,
+            "col": 13,
+            "byteIndex": 402
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A generic arrow function."
+          },
+          "kind": "function",
+          "def": {
+            "params": [
+              {
+                "kind": "identifier",
+                "name": "x",
+                "optional": false,
+                "tsType": {
+                  "repr": "S",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "S",
+                    "resolution": {
+                      "kind": "typeParam"
+                    }
+                  }
+                }
+              }
+            ],
+            "returnType": {
+              "repr": "S",
+              "kind": "typeRef",
+              "value": {
+                "typeName": "S",
+                "resolution": {
+                  "kind": "typeParam"
+                }
+              }
+            },
+            "hasBody": true,
+            "typeParams": [
+              {
+                "name": "S"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "g",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 21,
+            "col": 0,
+            "byteIndex": 444
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "A function."
+          },
+          "kind": "function",
+          "def": {
+            "params": [
+              {
+                "kind": "identifier",
+                "name": "x",
+                "optional": false,
+                "tsType": {
+                  "repr": "S",
+                  "kind": "typeRef",
+                  "value": {
+                    "typeName": "S",
+                    "resolution": {
+                      "kind": "typeParam",
+                      "declaringName": "g",
+                      "declaringKind": "function"
+                    }
+                  }
+                }
+              }
+            ],
+            "returnType": {
+              "repr": "S",
+              "kind": "typeRef",
+              "value": {
+                "typeName": "S",
+                "resolution": {
+                  "kind": "typeParam",
+                  "declaringName": "g",
+                  "declaringKind": "function"
+                }
+              }
+            },
+            "hasBody": true,
+            "typeParams": [
+              {
+                "name": "S"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,250 @@
+# mod.ts
+const obj = { a: 1, b: { c: 2 } };
+const key = "a";
+/** Defaults that are and aren't rendered. */
+export function f(
+  a = 1,
+  b = "s",
+  c = true,
+  d = null,
+  e = 10n,
+  g = /re/,
+  h = obj,
+  i = obj.b.c,
+  j = obj[key],
+  k = `t${key}`,
+  l = 1 + 2,
+  m = () => 1,
+  n = [1],
+  { o = 1 } = {},
+): void {}
+
+# output.txt
+Defined in file:///mod.ts:3:1
+
+function f(a: number, b: string, c: boolean, d: null, e: bigint, g: RegExp, h, i, j, k: string, l, m: () => unknown, n: number[], {o}): void
+  Defaults that are and aren't rendered.
+
+
+# output.json
+{
+  "symbols": [
+    {
+      "name": "f",
+      "declarations": [
+        {
+          "location": {
+            "filename": "file:///mod.ts",
+            "line": 3,
+            "col": 0,
+            "byteIndex": 98
+          },
+          "declarationKind": "export",
+          "jsDoc": {
+            "doc": "Defaults that are and aren't rendered."
+          },
+          "kind": "function",
+          "def": {
+            "params": [
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "a",
+                  "optional": false,
+                  "tsType": {
+                    "repr": "number",
+                    "kind": "keyword",
+                    "value": "number"
+                  }
+                },
+                "right": "1"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "b",
+                  "optional": false,
+                  "tsType": {
+                    "repr": "string",
+                    "kind": "keyword",
+                    "value": "string"
+                  }
+                },
+                "right": "s"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "c",
+                  "optional": false,
+                  "tsType": {
+                    "repr": "boolean",
+                    "kind": "keyword",
+                    "value": "boolean"
+                  }
+                },
+                "right": "true"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "d",
+                  "optional": false,
+                  "tsType": {
+                    "repr": "null",
+                    "kind": "keyword",
+                    "value": "null"
+                  }
+                },
+                "right": "null"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "e",
+                  "optional": false,
+                  "tsType": {
+                    "repr": "bigint",
+                    "kind": "keyword",
+                    "value": "bigint"
+                  }
+                },
+                "right": "10"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "g",
+                  "optional": false,
+                  "tsType": {
+                    "repr": "re",
+                    "kind": "typeRef",
+                    "value": {
+                      "typeName": "RegExp"
+                    }
+                  }
+                },
+                "right": "/re/"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "h",
+                  "optional": false
+                },
+                "right": "obj"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "i",
+                  "optional": false
+                },
+                "right": "[[obj.b].c]"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "j",
+                  "optional": false
+                },
+                "right": "[obj[UNSUPPORTED]]"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "k",
+                  "optional": false,
+                  "tsType": {
+                    "repr": "string",
+                    "kind": "keyword",
+                    "value": "string"
+                  }
+                },
+                "right": "[UNSUPPORTED]"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "l",
+                  "optional": false
+                },
+                "right": "[UNSUPPORTED]"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "m",
+                  "optional": false,
+                  "tsType": {
+                    "kind": "fnOrConstructor",
+                    "value": {
+                      "constructor": false,
+                      "tsType": {
+                        "repr": "unknown",
+                        "kind": "keyword",
+                        "value": "unknown"
+                      },
+                      "params": []
+                    }
+                  }
+                },
+                "right": "[UNSUPPORTED]"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "identifier",
+                  "name": "n",
+                  "optional": false,
+                  "tsType": {
+                    "kind": "array",
+                    "value": {
+                      "repr": "number",
+                      "kind": "keyword",
+                      "value": "number"
+                    }
+                  }
+                },
+                "right": "[UNSUPPORTED]"
+              },
+              {
+                "kind": "assign",
+                "left": {
+                  "kind": "object",
+                  "props": [
+                    {
+                      "kind": "assign",
+                      "key": "o",
+                      "value": "[UNSUPPORTED]"
+                    }
+                  ],
+                  "optional": false
+                },
+                "right": "[UNSUPPORTED]"
+              }
+            ],
+            "returnType": {
+              "repr": "void",
+              "kind": "keyword",
+              "value": "void"
+            },
+            "hasBody": true
+          }
+        }
+      ]
+    }
+  ]
+}

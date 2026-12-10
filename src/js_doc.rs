@@ -165,24 +165,24 @@ pub(crate) fn is_js_doc_type_alias(
     static CACHE: RefCell<Cache> = const { RefCell::new(None) };
   }
 
-  let source = module_info.source();
   if !matches!(
-    source.media_type(),
+    module_info.media_type(),
     MediaType::JavaScript | MediaType::Jsx | MediaType::Mjs | MediaType::Cjs
   ) {
     return false;
   }
+  let source_text = module_info.source_text_info().text();
   let names = CACHE.with(|cache| {
     if let Some((specifier, text, names)) = &*cache.borrow()
-      && Arc::ptr_eq(text, source.text())
+      && Arc::ptr_eq(text, source_text)
       && specifier == module_info.specifier()
     {
       return names.clone();
     }
-    let names = Rc::new(js_doc_type_alias_names(source));
+    let names = Rc::new(js_doc_type_alias_names(module_info));
     *cache.borrow_mut() = Some((
       module_info.specifier().clone(),
-      source.text().clone(),
+      source_text.clone(),
       names.clone(),
     ));
     names
@@ -190,21 +190,25 @@ pub(crate) fn is_js_doc_type_alias(
   names.contains(name)
 }
 
-/// The names declared by the `@typedef` and `@callback` tags in a source's
+/// The names declared by the `@typedef` and `@callback` tags in a module's
 /// JSDoc comments. Only the names are read; parsing the tags fully would
 /// resolve their types, which can depend on these names.
 fn js_doc_type_alias_names(
-  source: &deno_ast::ParsedSource,
+  module_info: &EsModuleInfo,
 ) -> std::collections::HashSet<String> {
-  use deno_ast::swc::common::comments::CommentKind;
-
+  let source_text = module_info.source_text();
   let mut names = std::collections::HashSet::new();
-  for comment in source.comments().get_vec() {
-    if comment.kind != CommentKind::Block || !comment.text.starts_with('*') {
+  for comment in module_info.comments() {
+    if !comment.is_block() {
       continue;
     }
-    let text = comment
-      .text
+    let content_span = comment.content_span();
+    let comment_text =
+      &source_text[content_span.start as usize..content_span.end as usize];
+    if !comment_text.starts_with('*') {
+      continue;
+    }
+    let text = comment_text
       .lines()
       .map(|line| line.trim_start().trim_start_matches('*'))
       .collect::<Vec<_>>()
@@ -235,120 +239,128 @@ fn js_doc_type_alias_names(
   names
 }
 
-fn parse_jsdoc_type_source(type_str: &str) -> Option<deno_ast::ParsedSource> {
-  let source = format!("type _temp = {type_str}");
-  let specifier = ModuleSpecifier::parse("file:///jsdoc_type.ts").unwrap();
-  let parsed = deno_ast::parse_module(ParseParams {
-    specifier,
-    text: Arc::from(source.as_str()),
-    media_type: MediaType::TypeScript,
-    capture_tokens: false,
-    scope_analysis: false,
-    maybe_syntax: None,
-  })
-  .ok()?;
-
-  let program_ref = parsed.program_ref();
-  let module = program_ref.unwrap_module();
-  let type_alias = module.body.first()?;
-  if !matches!(
-    type_alias,
-    deno_ast::swc::ast::ModuleItem::Stmt(deno_ast::swc::ast::Stmt::Decl(
-      deno_ast::swc::ast::Decl::TsTypeAlias(_),
-    ))
-  ) {
-    return None;
-  }
-
-  Some(parsed)
-}
-
 pub fn parse_jsdoc_type(
   module_info: &EsModuleInfo,
   type_str: &str,
   type_params: &[String],
 ) -> Option<TsTypeDef> {
-  let parsed = parse_jsdoc_type_source(type_str)?;
-  let program_ref = parsed.program_ref();
-  let module = program_ref.unwrap_module();
-  let type_alias = module.body.first()?;
-  if let deno_ast::swc::ast::ModuleItem::Stmt(deno_ast::swc::ast::Stmt::Decl(
-    deno_ast::swc::ast::Decl::TsTypeAlias(type_alias),
-  )) = type_alias
+  let source = format!("type _temp = {type_str}");
+  let specifier = ModuleSpecifier::parse("file:///jsdoc_type.ts").unwrap();
+  let allocator = deno_ast::oxc::allocator::Allocator::default();
+  let parsed = deno_ast::parse_module(
+    &allocator,
+    ParseParams {
+      specifier,
+      text: Arc::from(source.as_str()),
+      media_type: MediaType::TypeScript,
+      capture_tokens: false,
+      scope_analysis: false,
+      maybe_source_type: None,
+    },
+  )
+  .ok()?;
+
+  let type_alias = parsed.program().body.first()?;
+  if let deno_ast::oxc::ast::ast::Statement::TSTypeAliasDeclaration(
+    type_alias,
+  ) = type_alias
   {
-    let mut ts_type = type_alias.type_ann.clone();
-    resolve_jsdoc_type_contexts(module_info, &mut ts_type, type_params);
-    Some(TsTypeDef::new(module_info, &ts_type))
+    let ts_type = &type_alias.type_annotation;
+    Some(with_jsdoc_type_scope(
+      module_info,
+      ts_type,
+      type_params,
+      || TsTypeDef::new(module_info, ts_type),
+    ))
   } else {
     None
   }
 }
 
-/// A JSDoc type is parsed on its own, without scope analysis, so its
-/// identifiers carry no syntax context. Gives each the context it would have
-/// in the module, so that references resolve as they do in TypeScript: type
-/// parameters (from `type_params` or declared in the type itself) as type
-/// parameters, module-level declarations and imports as such, and anything
-/// else as unresolved (a global, or a JSDoc `@typedef`).
-fn resolve_jsdoc_type_contexts(
+thread_local! {
+  /// While a JSDoc type is converted, the names in scope as its type
+  /// parameters. See [`jsdoc_type_ref_resolution`].
+  static JSDOC_TYPE_PARAMS: std::cell::RefCell<
+    Option<std::collections::HashSet<String>>,
+  > = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the type parameters of the JSDoc type `ts_type` in scope:
+/// those from `type_params` (the comment's `@template` tags) and those
+/// declared in the type itself.
+fn with_jsdoc_type_scope<R>(
   module_info: &EsModuleInfo,
-  ts_type: &mut deno_ast::swc::ast::TsType,
+  ts_type: &deno_ast::oxc::ast::ast::TSType,
   type_params: &[String],
-) {
-  use deno_ast::swc::ast::Ident;
-  use deno_ast::swc::ast::TsTypeParam;
-  use deno_ast::swc::common::SyntaxContext;
-  use deno_ast::swc::ecma_visit::Visit;
-  use deno_ast::swc::ecma_visit::VisitMut;
-  use deno_ast::swc::ecma_visit::VisitMutWith;
-  use deno_ast::swc::ecma_visit::VisitWith;
+  f: impl FnOnce() -> R,
+) -> R {
+  use deno_ast::oxc::ast::ast::TSTypeParameter;
+  use deno_ast::oxc::ast_visit::Visit;
+  use deno_ast::oxc::ast_visit::walk;
 
   struct TypeParamCollector(std::collections::HashSet<String>);
 
-  impl Visit for TypeParamCollector {
-    fn visit_ts_type_param(&mut self, type_param: &TsTypeParam) {
-      self.0.insert(type_param.name.sym.to_string());
-      type_param.visit_children_with(self);
+  impl<'a> Visit<'a> for TypeParamCollector {
+    fn visit_ts_type_parameter(&mut self, it: &TSTypeParameter<'a>) {
+      self.0.insert(it.name.name.to_string());
+      walk::walk_ts_type_parameter(self, it);
     }
   }
 
-  struct ContextAssigner<'a> {
-    module_info: &'a EsModuleInfo,
-    type_params: std::collections::HashSet<String>,
-    top_level: SyntaxContext,
-    unresolved: SyntaxContext,
-  }
-
-  impl VisitMut for ContextAssigner<'_> {
-    fn visit_mut_ident(&mut self, ident: &mut Ident) {
-      ident.ctxt = if self.type_params.contains(ident.sym.as_str()) {
-        // Neither a module-level symbol nor unresolved, which
-        // `resolve_type_ref` treats as a type parameter.
-        SyntaxContext::empty()
-      } else if self
-        .module_info
-        .symbol_from_swc(&(ident.sym.clone(), self.top_level))
-        .is_some()
-      {
-        self.top_level
-      } else {
-        self.unresolved
-      };
-    }
-  }
-
-  let source = module_info.source();
-  if !source.has_scope_analysis() {
-    return;
+  // without scope analysis, references can't be resolved against the module
+  if module_info.scoping().is_none() {
+    return f();
   }
   let mut collector = TypeParamCollector(type_params.iter().cloned().collect());
-  ts_type.visit_with(&mut collector);
-  ts_type.visit_mut_with(&mut ContextAssigner {
-    module_info,
-    type_params: collector.0,
-    top_level: source.top_level_context(),
-    unresolved: source.unresolved_context(),
+  collector.visit_ts_type(ts_type);
+  let previous =
+    JSDOC_TYPE_PARAMS.with(|scope| scope.borrow_mut().replace(collector.0));
+  let result = f();
+  JSDOC_TYPE_PARAMS.with(|scope| *scope.borrow_mut() = previous);
+  result
+}
+
+/// A JSDoc type is parsed on its own, without scope analysis, so its
+/// identifiers aren't bound to anything in the module. Resolves a reference
+/// in one as it would resolve in TypeScript: type parameters (from the
+/// comment's `@template` tags or declared in the type itself) as type
+/// parameters, module-level declarations and imports as such, a JSDoc
+/// `@typedef` or `@callback` in a JavaScript module as local, and anything
+/// else as unresolved (`None`).
+///
+/// Returns `None` when no JSDoc type is being converted.
+pub(crate) fn jsdoc_type_ref_resolution(
+  module_info: &EsModuleInfo,
+  name: &str,
+) -> Option<Option<crate::ts_type::TypeRefResolution>> {
+  use crate::ts_type::TypeRefResolution;
+
+  let is_type_param = JSDOC_TYPE_PARAMS
+    .with(|scope| scope.borrow().as_ref().map(|names| names.contains(name)))?;
+  if is_type_param {
+    return Some(Some(TypeRefResolution::TypeParam {
+      declaring_name: None,
+      declaring_kind: None,
+    }));
+  }
+  let symbol = module_info.scoping().and_then(|scoping| {
+    let symbol_id = scoping.get_root_binding(name.into())?;
+    module_info.symbol_from_swc(&(name.to_string(), symbol_id.index() + 1))
   });
+  if let Some(symbol) = symbol {
+    return Some(Some(if let Some(file_dep) = symbol.file_dep() {
+      TypeRefResolution::Import {
+        specifier: file_dep.specifier.clone(),
+        name: file_dep.name.maybe_name().map(|s| s.to_string()),
+      }
+    } else {
+      TypeRefResolution::Local
+    }));
+  }
+  if is_js_doc_type_alias(module_info, name) {
+    return Some(Some(TypeRefResolution::Local));
+  }
+  Some(None)
 }
 
 #[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq)]
@@ -874,13 +886,48 @@ mod tests {
           },
         )
         .await;
-      let root_symbol = deno_graph::symbols::RootSymbol::new(&graph, &analyzer);
+      let allocator = deno_ast::oxc::allocator::Allocator::default();
+      let root_symbol =
+        deno_graph::symbols::RootSymbol::new(&graph, &analyzer, &allocator);
       let module_info = root_symbol.module_from_specifier(&specifier).unwrap();
       let esm = match module_info {
         deno_graph::symbols::ModuleInfoRef::Esm(esm) => esm,
         _ => panic!("expected esm module"),
       };
       JsDoc::new(input.to_string(), esm)
+    })
+  }
+
+  fn parse_jsdoc_type_source(input: &str) -> Option<TsTypeDef> {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+      let specifier =
+        deno_ast::ModuleSpecifier::parse("file:///test.ts").unwrap();
+      let mut loader = deno_graph::source::MemoryLoader::default();
+      loader.add_source_with_text(specifier.as_str(), "export {};");
+      let analyzer = deno_graph::ast::CapturingModuleAnalyzer::default();
+      let mut graph =
+        deno_graph::ModuleGraph::new(deno_graph::GraphKind::TypesOnly);
+      graph
+        .build(
+          vec![specifier.clone()],
+          Vec::new(),
+          &loader,
+          deno_graph::BuildOptions {
+            module_analyzer: &analyzer,
+            ..Default::default()
+          },
+        )
+        .await;
+      let allocator = deno_ast::oxc::allocator::Allocator::default();
+      let root_symbol =
+        deno_graph::symbols::RootSymbol::new(&graph, &analyzer, &allocator);
+      let module_info = root_symbol.module_from_specifier(&specifier).unwrap();
+      let esm = match module_info {
+        deno_graph::symbols::ModuleInfoRef::Esm(esm) => esm,
+        _ => panic!("expected esm module"),
+      };
+      parse_jsdoc_type(esm, input, &[])
     })
   }
 

@@ -7,24 +7,26 @@ use crate::display::display_computed;
 use crate::display::display_method;
 use crate::display::display_optional;
 use crate::display::display_readonly;
-use crate::interface::expr_to_name;
 use crate::node::Symbol;
-use crate::params::param_to_param_def;
-use crate::params::pat_to_param_def;
+use crate::params::ParamPatternDef;
+use crate::params::formal_params_to_param_defs;
 use crate::params::prop_name_to_string;
-use crate::params::ts_fn_param_to_param_def;
 use crate::ts_type_param::TsTypeParamDef;
 use crate::ts_type_param::maybe_type_param_decl_to_type_param_defs;
-use crate::util::swc::get_location;
-use crate::util::swc::is_false;
-use crate::util::swc::js_doc_for_range;
+use crate::util::ast::get_location;
+use crate::util::ast::is_false;
+use crate::util::ast::js_doc_for_range;
+use crate::util::types::MethodKind;
+use crate::util::types::VarDeclKind;
+use deno_ast::JSStrExt;
 
 use crate::function::FunctionDef;
 use crate::js_doc::JsDoc;
 use crate::node::DeclarationKind;
 use crate::variable::VariableDef;
-use deno_ast::SourceRangedForSpanned;
-use deno_ast::swc::ast::*;
+use deno_ast::oxc::ast::ast::*;
+use deno_ast::oxc::span::GetSpan;
+use deno_ast::oxc::syntax::operator::BinaryOperator;
 use deno_graph::symbols::EsModuleInfo;
 use deno_graph::symbols::ExportDeclRef;
 use deno_graph::symbols::SymbolNodeRef;
@@ -35,26 +37,128 @@ use std::fmt::Display;
 use std::fmt::Formatter;
 use std::fmt::Result as FmtResult;
 
+/// Mirrors the old SWC `TruePlusMinus` enum with matching serde.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TruePlusMinus {
+  True,
+  Plus,
+  Minus,
+}
+
+impl Serialize for TruePlusMinus {
+  fn serialize<S: serde::Serializer>(
+    &self,
+    serializer: S,
+  ) -> Result<S::Ok, S::Error> {
+    match self {
+      TruePlusMinus::True => serializer.serialize_bool(true),
+      TruePlusMinus::Plus => serializer.serialize_str("+"),
+      TruePlusMinus::Minus => serializer.serialize_str("-"),
+    }
+  }
+}
+
+impl<'de> Deserialize<'de> for TruePlusMinus {
+  fn deserialize<D: serde::Deserializer<'de>>(
+    deserializer: D,
+  ) -> Result<Self, D::Error> {
+    use serde::de;
+    struct TruePlusMinusVisitor;
+    impl<'de> de::Visitor<'de> for TruePlusMinusVisitor {
+      type Value = TruePlusMinus;
+
+      fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("one of '+', '-', true")
+      }
+
+      fn visit_bool<E: de::Error>(self, v: bool) -> Result<TruePlusMinus, E> {
+        if v {
+          Ok(TruePlusMinus::True)
+        } else {
+          Err(E::custom("expected true, got false"))
+        }
+      }
+
+      fn visit_str<E: de::Error>(self, v: &str) -> Result<TruePlusMinus, E> {
+        match v {
+          "+" => Ok(TruePlusMinus::Plus),
+          "-" => Ok(TruePlusMinus::Minus),
+          "true" => Ok(TruePlusMinus::True),
+          _ => Err(E::custom(format!("unknown value: {}", v))),
+        }
+      }
+    }
+    deserializer.deserialize_any(TruePlusMinusVisitor)
+  }
+}
+
+impl From<TSMappedTypeModifierOperator> for TruePlusMinus {
+  fn from(op: TSMappedTypeModifierOperator) -> Self {
+    match op {
+      TSMappedTypeModifierOperator::True => TruePlusMinus::True,
+      TSMappedTypeModifierOperator::Plus => TruePlusMinus::Plus,
+      TSMappedTypeModifierOperator::Minus => TruePlusMinus::Minus,
+    }
+  }
+}
+
 impl TsTypeDef {
-  fn ts_lit_type(module_info: &EsModuleInfo, other: &TsLitType) -> Self {
-    match &other.lit {
-      TsLit::Number(num) => TsTypeDef::number_literal(num),
-      TsLit::Str(str_) => TsTypeDef::string_literal(str_),
-      TsLit::Tpl(tpl) => TsTypeDef::tpl_literal(
+  fn ts_lit_type(module_info: &EsModuleInfo, other: &TSLiteralType) -> Self {
+    match &other.literal {
+      TSLiteral::NumericLiteral(num) => TsTypeDef::number_literal(num),
+      TSLiteral::StringLiteral(str_) => {
+        TsTypeDef::string_value(str_.value.to_string_lossy())
+      }
+      TSLiteral::TemplateLiteral(tpl) => TsTypeDef::tpl_literal(
         tpl
-          .types
+          .expressions
           .iter()
-          .map(|types| TsTypeDef::new(module_info, types))
+          .filter_map(|expr| infer_ts_type_from_expr(module_info, expr, true))
           .collect::<Vec<_>>(),
         &tpl.quasis,
       ),
-      TsLit::Bool(bool_) => TsTypeDef::bool_literal(bool_),
-      TsLit::BigInt(bigint_) => TsTypeDef::bigint_literal(bigint_),
+      TSLiteral::BooleanLiteral(bool_) => TsTypeDef::bool_literal(bool_),
+      TSLiteral::BigIntLiteral(bigint_) => TsTypeDef::bigint_literal(bigint_),
+      // swc parsed a negated number in a type as a negative number literal
+      TSLiteral::UnaryExpression(unary)
+        if unary.operator
+          == deno_ast::oxc::syntax::operator::UnaryOperator::UnaryNegation =>
+      {
+        match &unary.argument {
+          Expression::NumericLiteral(num) => {
+            TsTypeDef::number_value(-num.value)
+          }
+          Expression::BigIntLiteral(bigint_) => {
+            let mut def = TsTypeDef::bigint_literal(bigint_);
+            def.repr = format!("-{}", def.repr);
+            if let TsTypeDefKind::Literal(lit) = &mut def.kind {
+              lit.string = lit.string.take().map(|s| format!("-{s}"));
+            }
+            def
+          }
+          _ => TsTypeDef::keyword("number"),
+        }
+      }
+      TSLiteral::UnaryExpression(_) => TsTypeDef::keyword("number"),
     }
   }
 
-  fn ts_array_type(module_info: &EsModuleInfo, other: &TsArrayType) -> Self {
-    let ts_type_def = TsTypeDef::new(module_info, &other.elem_type);
+  fn ts_template_literal_type(
+    module_info: &EsModuleInfo,
+    other: &TSTemplateLiteralType,
+  ) -> Self {
+    TsTypeDef::tpl_literal(
+      other
+        .types
+        .iter()
+        .map(|t| TsTypeDef::new(module_info, t))
+        .collect::<Vec<_>>(),
+      &other.quasis,
+    )
+  }
+
+  fn ts_array_type(module_info: &EsModuleInfo, other: &TSArrayType) -> Self {
+    let ts_type_def = TsTypeDef::new(module_info, &other.element_type);
 
     TsTypeDef {
       kind: TsTypeDefKind::Array(Box::new(ts_type_def)),
@@ -62,11 +166,11 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_tuple_type(module_info: &EsModuleInfo, other: &TsTupleType) -> Self {
+  fn ts_tuple_type(module_info: &EsModuleInfo, other: &TSTupleType) -> Self {
     let type_defs = other
-      .elem_types
+      .element_types
       .iter()
-      .map(|type_box| TsTypeDef::new(module_info, &type_box.ty))
+      .map(|elem| ts_tuple_element_to_ts_type_def(module_info, elem))
       .collect::<Vec<_>>();
 
     TsTypeDef {
@@ -75,69 +179,47 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_union_or_intersection_type(
-    module_info: &EsModuleInfo,
-    other: &TsUnionOrIntersectionType,
-  ) -> Self {
-    use deno_ast::swc::ast::TsUnionOrIntersectionType::*;
+  fn ts_union_type(module_info: &EsModuleInfo, other: &TSUnionType) -> Self {
+    let types_union = other
+      .types
+      .iter()
+      .map(|ts_type| TsTypeDef::new(module_info, ts_type))
+      .collect::<Vec<_>>();
 
-    match other {
-      TsUnionType(union_type) => {
-        let types_union = union_type
-          .types
-          .iter()
-          .map(|ts_type| TsTypeDef::new(module_info, ts_type))
-          .collect::<Vec<_>>();
-
-        TsTypeDef {
-          kind: TsTypeDefKind::Union(types_union),
-          repr: String::new(),
-        }
-      }
-      TsIntersectionType(intersection_type) => {
-        let types_intersection = intersection_type
-          .types
-          .iter()
-          .map(|ts_type| TsTypeDef::new(module_info, ts_type))
-          .collect::<Vec<_>>();
-
-        TsTypeDef {
-          kind: TsTypeDefKind::Intersection(types_intersection),
-          repr: String::new(),
-        }
-      }
+    TsTypeDef {
+      kind: TsTypeDefKind::Union(types_union),
+      repr: String::new(),
     }
   }
 
-  fn ts_keyword_type(other: &TsKeywordType) -> Self {
-    use deno_ast::swc::ast::TsKeywordTypeKind::*;
+  fn ts_intersection_type(
+    module_info: &EsModuleInfo,
+    other: &TSIntersectionType,
+  ) -> Self {
+    let types_intersection = other
+      .types
+      .iter()
+      .map(|ts_type| TsTypeDef::new(module_info, ts_type))
+      .collect::<Vec<_>>();
 
-    let keyword_str = match other.kind {
-      TsAnyKeyword => "any",
-      TsUnknownKeyword => "unknown",
-      TsNumberKeyword => "number",
-      TsObjectKeyword => "object",
-      TsBooleanKeyword => "boolean",
-      TsBigIntKeyword => "bigint",
-      TsStringKeyword => "string",
-      TsSymbolKeyword => "symbol",
-      TsVoidKeyword => "void",
-      TsUndefinedKeyword => "undefined",
-      TsNullKeyword => "null",
-      TsNeverKeyword => "never",
-      TsIntrinsicKeyword => "intrinsic",
-    };
-
-    TsTypeDef::keyword(keyword_str)
+    TsTypeDef {
+      kind: TsTypeDefKind::Intersection(types_intersection),
+      repr: String::new(),
+    }
   }
 
   fn ts_type_operator(
     module_info: &EsModuleInfo,
-    other: &TsTypeOperator,
+    other: &TSTypeOperator,
   ) -> Self {
-    let ts_type = TsTypeDef::new(module_info, &other.type_ann);
+    let ts_type = TsTypeDef::new(module_info, &other.type_annotation);
+    let operator = match other.operator {
+      TSTypeOperatorOperator::Keyof => "keyof",
+      TSTypeOperatorOperator::Unique => "unique",
+      TSTypeOperatorOperator::Readonly => "readonly",
+    };
     let type_operator_def = TsTypeOperatorDef {
-      operator: other.op.as_str().to_string(),
+      operator: operator.to_string(),
       ts_type,
     };
 
@@ -149,9 +231,9 @@ impl TsTypeDef {
 
   fn ts_parenthesized_type(
     module_info: &EsModuleInfo,
-    other: &TsParenthesizedType,
+    other: &TSParenthesizedType,
   ) -> Self {
-    let ts_type = TsTypeDef::new(module_info, &other.type_ann);
+    let ts_type = TsTypeDef::new(module_info, &other.type_annotation);
 
     TsTypeDef {
       kind: TsTypeDefKind::Parenthesized(Box::new(ts_type)),
@@ -159,8 +241,8 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_rest_type(module_info: &EsModuleInfo, other: &TsRestType) -> Self {
-    let ts_type = TsTypeDef::new(module_info, &other.type_ann);
+  fn ts_rest_type(module_info: &EsModuleInfo, other: &TSRestType) -> Self {
+    let ts_type = TsTypeDef::new(module_info, &other.type_annotation);
 
     TsTypeDef {
       kind: TsTypeDefKind::Rest(Box::new(ts_type)),
@@ -170,9 +252,9 @@ impl TsTypeDef {
 
   fn ts_optional_type(
     module_info: &EsModuleInfo,
-    other: &TsOptionalType,
+    other: &TSOptionalType,
   ) -> Self {
-    let ts_type = TsTypeDef::new(module_info, &other.type_ann);
+    let ts_type = TsTypeDef::new(module_info, &other.type_annotation);
 
     TsTypeDef {
       kind: TsTypeDefKind::Optional(Box::new(ts_type)),
@@ -180,7 +262,7 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_this_type(_other: &TsThisType) -> Self {
+  fn ts_this_type(_other: &TSThisType) -> Self {
     TsTypeDef {
       repr: "this".to_string(),
       kind: TsTypeDefKind::This,
@@ -189,15 +271,15 @@ impl TsTypeDef {
 
   fn ts_type_predicate(
     module_info: &EsModuleInfo,
-    other: &TsTypePredicate,
+    other: &TSTypePredicate,
   ) -> Self {
     let pred = TsTypePredicateDef {
       asserts: other.asserts,
-      param: (&other.param_name).into(),
+      param: ts_type_predicate_name_to_this_or_ident(&other.parameter_name),
       r#type: other
-        .type_ann
+        .type_annotation
         .as_ref()
-        .map(|t| Box::new(TsTypeDef::new(module_info, &t.type_ann))),
+        .map(|t| Box::new(TsTypeDef::new(module_info, &t.type_annotation))),
     };
     let mut repr_parts = Vec::new();
     if pred.asserts {
@@ -217,15 +299,8 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_type_query(other: &TsTypeQuery) -> Self {
-    use deno_ast::swc::ast::TsTypeQueryExpr::*;
-
-    let type_name = match &other.expr_name {
-      TsEntityName(entity_name) => ts_entity_name_to_name(entity_name),
-      Import(import_type) => {
-        import_type.arg.value.to_string_lossy().into_owned()
-      }
-    };
+  fn ts_type_query(other: &TSTypeQuery) -> Self {
+    let type_name = ts_type_query_expr_name_to_name(&other.expr_name);
 
     TsTypeDef {
       repr: type_name.to_string(),
@@ -233,10 +308,10 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_type_ref(module_info: &EsModuleInfo, other: &TsTypeRef) -> Self {
-    let type_name = ts_entity_name_to_name(&other.type_name);
+  fn ts_type_ref(module_info: &EsModuleInfo, other: &TSTypeReference) -> Self {
+    let type_name = ts_type_name_to_name(&other.type_name);
 
-    let type_params = if let Some(type_params_inst) = &other.type_params {
+    let type_params = if let Some(type_params_inst) = &other.type_arguments {
       let ts_type_defs = type_params_inst
         .params
         .iter()
@@ -248,8 +323,8 @@ impl TsTypeDef {
       None
     };
 
-    let root_ident = ts_entity_name_root_ident(&other.type_name);
-    let resolution = resolve_type_ref(module_info, root_ident);
+    let resolution = ts_type_name_root_ident(&other.type_name)
+      .and_then(|ident| resolve_type_ref(module_info, ident));
 
     TsTypeDef {
       repr: type_name.clone(),
@@ -263,34 +338,11 @@ impl TsTypeDef {
 
   pub fn ts_expr_with_type_args(
     module_info: &EsModuleInfo,
-    other: &TsExprWithTypeArgs,
+    other: &TSClassImplements,
   ) -> Self {
-    // `expr_to_name` formats member expressions as computed keys
-    // (`[Symbol.iterator]`); heritage clauses like
-    // `implements ns.Interface` are plain qualified names instead.
-    fn expr_to_qualified_name(
-      expr: &deno_ast::swc::ast::Expr,
-    ) -> Option<String> {
-      use deno_ast::swc::ast::Expr;
-      use deno_ast::swc::ast::MemberProp;
+    let type_name = ts_type_name_to_name(&other.expression);
 
-      match expr {
-        Expr::Ident(ident) => Some(ident.sym.to_string()),
-        Expr::Member(member_expr) => {
-          let left = expr_to_qualified_name(&member_expr.obj)?;
-          let MemberProp::Ident(ident) = &member_expr.prop else {
-            return None;
-          };
-          Some(format!("{left}.{}", ident.sym))
-        }
-        _ => None,
-      }
-    }
-
-    let type_name = expr_to_qualified_name(&other.expr)
-      .unwrap_or_else(|| expr_to_name(&other.expr));
-
-    let type_params = if let Some(type_params_inst) = &other.type_args {
+    let type_params = if let Some(type_params_inst) = &other.type_arguments {
       let ts_type_defs = type_params_inst
         .params
         .iter()
@@ -302,7 +354,45 @@ impl TsTypeDef {
       None
     };
 
-    let resolution = expr_root_ident(&other.expr)
+    let resolution = ts_type_name_root_ident(&other.expression)
+      .and_then(|i| resolve_type_ref(module_info, i));
+
+    TsTypeDef {
+      repr: type_name.clone(),
+      kind: TsTypeDefKind::TypeRef(TsTypeRefDef {
+        type_params,
+        type_name,
+        resolution,
+      }),
+    }
+  }
+
+  pub fn ts_class_implements(
+    module_info: &EsModuleInfo,
+    other: &TSClassImplements,
+  ) -> Self {
+    Self::ts_expr_with_type_args(module_info, other)
+  }
+
+  pub fn ts_interface_heritage(
+    module_info: &EsModuleInfo,
+    other: &TSInterfaceHeritage,
+  ) -> Self {
+    let type_name = ts_type_name_to_name(&other.type_name);
+
+    let type_params = if let Some(type_params_inst) = &other.type_arguments {
+      let ts_type_defs = type_params_inst
+        .params
+        .iter()
+        .map(|ts_type| TsTypeDef::new(module_info, ts_type))
+        .collect::<Box<[_]>>();
+
+      Some(ts_type_defs)
+    } else {
+      None
+    };
+
+    let resolution = ts_type_name_root_ident(&other.type_name)
       .and_then(|i| resolve_type_ref(module_info, i));
 
     TsTypeDef {
@@ -317,11 +407,11 @@ impl TsTypeDef {
 
   fn ts_indexed_access_type(
     module_info: &EsModuleInfo,
-    other: &TsIndexedAccessType,
+    other: &TSIndexedAccessType,
   ) -> Self {
     let indexed_access_def = TsIndexedAccessDef {
-      readonly: other.readonly,
-      obj_type: Box::new(TsTypeDef::new(module_info, &other.obj_type)),
+      readonly: false,
+      obj_type: Box::new(TsTypeDef::new(module_info, &other.object_type)),
       index_type: Box::new(TsTypeDef::new(module_info, &other.index_type)),
     };
 
@@ -331,17 +421,21 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_mapped_type(module_info: &EsModuleInfo, other: &TsMappedType) -> Self {
+  fn ts_mapped_type(module_info: &EsModuleInfo, other: &TSMappedType) -> Self {
     let mapped_type_def = TsMappedTypeDef {
-      readonly: other.readonly,
-      type_param: Box::new(TsTypeParamDef::new(module_info, &other.type_param)),
+      readonly: other.readonly.map(TruePlusMinus::from),
+      type_param: Box::new(TsTypeParamDef {
+        name: other.key.name.to_string(),
+        constraint: Some(TsTypeDef::new(module_info, &other.constraint)),
+        default: None,
+      }),
       name_type: other
         .name_type
         .as_ref()
         .map(|nt| Box::new(TsTypeDef::new(module_info, nt))),
-      optional: other.optional,
+      optional: other.optional.map(TruePlusMinus::from),
       ts_type: other
-        .type_ann
+        .type_annotation
         .as_ref()
         .map(|a| Box::new(TsTypeDef::new(module_info, a))),
     };
@@ -352,7 +446,7 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_type_lit(module_info: &EsModuleInfo, other: &TsTypeLit) -> Self {
+  fn ts_type_lit(module_info: &EsModuleInfo, other: &TSTypeLiteral) -> Self {
     let mut constructors = vec![];
     let mut methods = vec![];
     let mut properties = vec![];
@@ -360,100 +454,53 @@ impl TsTypeDef {
     let mut index_signatures = vec![];
 
     for type_element in &other.members {
-      use deno_ast::swc::ast::TsTypeElement::*;
-
-      match &type_element {
-        TsMethodSignature(ts_method_sig) => {
-          let js_doc = js_doc_for_range(module_info, &ts_method_sig.range())
+      match type_element {
+        TSSignature::TSMethodSignature(ts_method_sig) => {
+          let js_doc = js_doc_for_range(module_info, ts_method_sig.span)
             .unwrap_or_default();
-          let params = ts_method_sig
-            .params
-            .iter()
-            .map(|param| ts_fn_param_to_param_def(module_info, param))
-            .collect::<Vec<_>>();
+          let params = formal_params_to_param_defs(
+            module_info,
+            ts_method_sig.this_param.as_deref(),
+            &ts_method_sig.params,
+          );
 
           let maybe_return_type = ts_method_sig
-            .type_ann
+            .return_type
             .as_ref()
-            .map(|rt| TsTypeDef::new(module_info, &rt.type_ann));
+            .map(|rt| TsTypeDef::new(module_info, &rt.type_annotation));
 
           let type_params = maybe_type_param_decl_to_type_param_defs(
             module_info,
-            ts_method_sig.type_params.as_deref(),
+            ts_method_sig.type_parameters.as_deref(),
           );
-          let name = expr_to_name(&ts_method_sig.key);
-          let location = get_location(module_info, ts_method_sig.start());
+          let name = crate::interface::property_key_name(&ts_method_sig.key);
+          let location = get_location(module_info, ts_method_sig.span.start);
           let method_def = MethodDef {
             name,
             js_doc,
-            kind: MethodKind::Method,
+            kind: MethodKind::from(ts_method_sig.kind),
             location,
             params,
-            computed: ts_method_sig.computed,
+            computed: ts_method_sig.key.is_computed(),
             optional: ts_method_sig.optional,
             return_type: maybe_return_type,
             type_params,
           };
           methods.push(method_def);
         }
-        TsGetterSignature(ts_getter_sig) => {
-          let js_doc = js_doc_for_range(module_info, &ts_getter_sig.range())
-            .unwrap_or_default();
-          let maybe_return_type = ts_getter_sig
-            .type_ann
-            .as_ref()
-            .map(|rt| TsTypeDef::new(module_info, &rt.type_ann));
-
-          let name = expr_to_name(&ts_getter_sig.key);
-          let location = get_location(module_info, ts_getter_sig.start());
-          let method_def = MethodDef {
-            name,
-            js_doc,
-            kind: MethodKind::Getter,
-            location,
-            params: vec![],
-            computed: ts_getter_sig.computed,
-            optional: false,
-            return_type: maybe_return_type,
-            type_params: Box::new([]),
-          };
-          methods.push(method_def);
-        }
-        TsSetterSignature(ts_setter_sig) => {
-          let js_doc = js_doc_for_range(module_info, &ts_setter_sig.range())
-            .unwrap_or_default();
-          let name = expr_to_name(&ts_setter_sig.key);
-
-          let params =
-            vec![ts_fn_param_to_param_def(module_info, &ts_setter_sig.param)];
-
-          let location = get_location(module_info, ts_setter_sig.start());
-          let method_def = MethodDef {
-            name,
-            js_doc,
-            kind: MethodKind::Setter,
-            location,
-            params,
-            computed: ts_setter_sig.computed,
-            optional: false,
-            return_type: None,
-            type_params: Box::new([]),
-          };
-          methods.push(method_def);
-        }
-        TsPropertySignature(ts_prop_sig) => {
-          let js_doc = js_doc_for_range(module_info, &ts_prop_sig.range())
-            .unwrap_or_default();
-          let name = expr_to_name(&ts_prop_sig.key);
+        TSSignature::TSPropertySignature(ts_prop_sig) => {
+          let js_doc =
+            js_doc_for_range(module_info, ts_prop_sig.span).unwrap_or_default();
+          let name = crate::interface::property_key_name(&ts_prop_sig.key);
 
           let ts_type = ts_prop_sig
-            .type_ann
+            .type_annotation
             .as_ref()
-            .map(|rt| TsTypeDef::new(module_info, &rt.type_ann));
+            .map(|rt| TsTypeDef::new(module_info, &rt.type_annotation));
 
           let type_params =
             maybe_type_param_decl_to_type_param_defs(module_info, None);
-          let location = get_location(module_info, ts_prop_sig.start());
+          let location = get_location(module_info, ts_prop_sig.span.start);
           let prop_def = PropertyDef {
             name,
             js_doc,
@@ -461,32 +508,32 @@ impl TsTypeDef {
             params: vec![],
             ts_type,
             readonly: ts_prop_sig.readonly,
-            computed: ts_prop_sig.computed,
+            computed: ts_prop_sig.key.is_computed(),
             optional: ts_prop_sig.optional,
             type_params,
           };
           properties.push(prop_def);
         }
-        TsCallSignatureDecl(ts_call_sig) => {
-          let js_doc = js_doc_for_range(module_info, &ts_call_sig.range())
-            .unwrap_or_default();
-          let params = ts_call_sig
-            .params
-            .iter()
-            .map(|param| ts_fn_param_to_param_def(module_info, param))
-            .collect();
+        TSSignature::TSCallSignatureDeclaration(ts_call_sig) => {
+          let js_doc =
+            js_doc_for_range(module_info, ts_call_sig.span).unwrap_or_default();
+          let params = formal_params_to_param_defs(
+            module_info,
+            ts_call_sig.this_param.as_deref(),
+            &ts_call_sig.params,
+          );
 
           let ts_type = ts_call_sig
-            .type_ann
+            .return_type
             .as_ref()
-            .map(|rt| TsTypeDef::new(module_info, &rt.type_ann));
+            .map(|rt| TsTypeDef::new(module_info, &rt.type_annotation));
 
           let type_params = maybe_type_param_decl_to_type_param_defs(
             module_info,
-            ts_call_sig.type_params.as_deref(),
+            ts_call_sig.type_parameters.as_deref(),
           );
 
-          let location = get_location(module_info, ts_call_sig.start());
+          let location = get_location(module_info, ts_call_sig.span.start);
           let call_sig_def = CallSignatureDef {
             js_doc,
             location,
@@ -496,21 +543,33 @@ impl TsTypeDef {
           };
           call_signatures.push(call_sig_def);
         }
-        TsIndexSignature(ts_index_sig) => {
-          let js_doc = js_doc_for_range(module_info, &ts_index_sig.range())
+        TSSignature::TSIndexSignature(ts_index_sig) => {
+          let js_doc = js_doc_for_range(module_info, ts_index_sig.span)
             .unwrap_or_default();
-          let params = ts_index_sig
-            .params
-            .iter()
-            .map(|param| ts_fn_param_to_param_def(module_info, param))
+          let params = [&ts_index_sig.parameter]
+            .into_iter()
+            .map(|param| {
+              let ts_type = Some(TsTypeDef::new(
+                module_info,
+                &param.type_annotation.type_annotation,
+              ));
+              ParamDef {
+                pattern: ParamPatternDef::Identifier {
+                  name: param.name.to_string(),
+                  optional: false,
+                },
+                decorators: Box::new([]),
+                ts_type,
+              }
+            })
             .collect();
 
-          let ts_type = ts_index_sig
-            .type_ann
-            .as_ref()
-            .map(|rt| TsTypeDef::new(module_info, &rt.type_ann));
+          let ts_type = Some(TsTypeDef::new(
+            module_info,
+            &ts_index_sig.type_annotation.type_annotation,
+          ));
 
-          let location = get_location(module_info, ts_index_sig.start());
+          let location = get_location(module_info, ts_index_sig.span.start);
           let index_sig_def = IndexSignatureDef {
             js_doc,
             location,
@@ -520,26 +579,26 @@ impl TsTypeDef {
           };
           index_signatures.push(index_sig_def);
         }
-        TsConstructSignatureDecl(ts_construct_sig) => {
-          let js_doc = js_doc_for_range(module_info, &ts_construct_sig.range())
+        TSSignature::TSConstructSignatureDeclaration(ts_construct_sig) => {
+          let js_doc = js_doc_for_range(module_info, ts_construct_sig.span)
             .unwrap_or_default();
-          let params = ts_construct_sig
-            .params
-            .iter()
-            .map(|param| ts_fn_param_to_param_def(module_info, param))
-            .collect();
+          let params = formal_params_to_param_defs(
+            module_info,
+            None,
+            &ts_construct_sig.params,
+          );
 
           let type_params = maybe_type_param_decl_to_type_param_defs(
             module_info,
-            ts_construct_sig.type_params.as_deref(),
+            ts_construct_sig.type_parameters.as_deref(),
           );
 
           let maybe_return_type = ts_construct_sig
-            .type_ann
+            .return_type
             .as_ref()
-            .map(|rt| TsTypeDef::new(module_info, &rt.type_ann));
+            .map(|rt| TsTypeDef::new(module_info, &rt.type_annotation));
 
-          let location = get_location(module_info, ts_construct_sig.start());
+          let location = get_location(module_info, ts_construct_sig.span.start);
           let construct_sig_def = ConstructorDef {
             js_doc,
             location,
@@ -569,7 +628,7 @@ impl TsTypeDef {
 
   fn ts_conditional_type(
     module_info: &EsModuleInfo,
-    other: &TsConditionalType,
+    other: &TSConditionalType,
   ) -> Self {
     let conditional_type_def = TsConditionalDef {
       check_type: Box::new(TsTypeDef::new(module_info, &other.check_type)),
@@ -584,9 +643,12 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_infer_type(module_info: &EsModuleInfo, other: &TsInferType) -> Self {
+  fn ts_infer_type(module_info: &EsModuleInfo, other: &TSInferType) -> Self {
     let infer = TsInferDef {
-      type_param: Box::new(TsTypeParamDef::new(module_info, &other.type_param)),
+      type_param: Box::new(TsTypeParamDef::new(
+        module_info,
+        &other.type_parameter,
+      )),
     };
 
     TsTypeDef {
@@ -595,8 +657,8 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_import_type(module_info: &EsModuleInfo, other: &TsImportType) -> Self {
-    let type_params = if let Some(type_params_inst) = &other.type_args {
+  fn ts_import_type(module_info: &EsModuleInfo, other: &TSImportType) -> Self {
+    let type_params = if let Some(type_params_inst) = &other.type_arguments {
       let ts_type_defs = type_params_inst
         .params
         .iter()
@@ -609,8 +671,11 @@ impl TsTypeDef {
     };
 
     let import_type_def = TsImportTypeDef {
-      specifier: other.arg.value.to_string_lossy().into_owned(),
-      qualifier: other.qualifier.as_ref().map(ts_entity_name_to_name),
+      specifier: other.source.value.to_string_lossy(),
+      qualifier: other
+        .qualifier
+        .as_ref()
+        .map(ts_import_type_qualifier_to_name),
       type_params,
     };
 
@@ -620,50 +685,29 @@ impl TsTypeDef {
     }
   }
 
-  fn ts_fn_or_constructor_type(
+  fn ts_fn_type(
     module_info: &EsModuleInfo,
-    other: &TsFnOrConstructorType,
+    ts_fn_type: &TSFunctionType,
   ) -> Self {
-    use deno_ast::swc::ast::TsFnOrConstructorType::*;
+    let params = formal_params_to_param_defs(
+      module_info,
+      ts_fn_type.this_param.as_deref(),
+      &ts_fn_type.params,
+    );
 
-    let fn_def = match other {
-      TsFnType(ts_fn_type) => {
-        let params = ts_fn_type
-          .params
-          .iter()
-          .map(|param| ts_fn_param_to_param_def(module_info, param))
-          .collect();
+    let type_params = maybe_type_param_decl_to_type_param_defs(
+      module_info,
+      ts_fn_type.type_parameters.as_deref(),
+    );
 
-        let type_params = maybe_type_param_decl_to_type_param_defs(
-          module_info,
-          ts_fn_type.type_params.as_deref(),
-        );
-
-        TsFnOrConstructorDef {
-          constructor: false,
-          ts_type: TsTypeDef::new(module_info, &ts_fn_type.type_ann.type_ann),
-          params,
-          type_params,
-        }
-      }
-      TsConstructorType(ctor_type) => {
-        let params = ctor_type
-          .params
-          .iter()
-          .map(|param| ts_fn_param_to_param_def(module_info, param))
-          .collect();
-
-        let type_params = maybe_type_param_decl_to_type_param_defs(
-          module_info,
-          ctor_type.type_params.as_deref(),
-        );
-        TsFnOrConstructorDef {
-          constructor: true,
-          ts_type: TsTypeDef::new(module_info, &ctor_type.type_ann.type_ann),
-          params,
-          type_params,
-        }
-      }
+    let fn_def = TsFnOrConstructorDef {
+      constructor: false,
+      ts_type: TsTypeDef::new(
+        module_info,
+        &ts_fn_type.return_type.type_annotation,
+      ),
+      params,
+      type_params,
     };
 
     TsTypeDef {
@@ -672,317 +716,563 @@ impl TsTypeDef {
     }
   }
 
-  pub fn new(module_info: &EsModuleInfo, other: &TsType) -> Self {
-    use deno_ast::swc::ast::TsType::*;
+  fn ts_constructor_type(
+    module_info: &EsModuleInfo,
+    ctor_type: &TSConstructorType,
+  ) -> Self {
+    let params =
+      formal_params_to_param_defs(module_info, None, &ctor_type.params);
 
+    let type_params = maybe_type_param_decl_to_type_param_defs(
+      module_info,
+      ctor_type.type_parameters.as_deref(),
+    );
+
+    let fn_def = TsFnOrConstructorDef {
+      constructor: true,
+      ts_type: TsTypeDef::new(
+        module_info,
+        &ctor_type.return_type.type_annotation,
+      ),
+      params,
+      type_params,
+    };
+
+    TsTypeDef {
+      kind: TsTypeDefKind::FnOrConstructor(Box::new(fn_def)),
+      repr: String::new(),
+    }
+  }
+
+  fn ts_named_tuple_member(
+    module_info: &EsModuleInfo,
+    other: &TSNamedTupleMember,
+  ) -> Self {
+    ts_tuple_element_to_ts_type_def(module_info, &other.element_type)
+  }
+
+  pub fn new(module_info: &EsModuleInfo, other: &TSType) -> Self {
     match other {
-      TsKeywordType(keyword_type) => TsTypeDef::ts_keyword_type(keyword_type),
-      TsThisType(this_type) => TsTypeDef::ts_this_type(this_type),
-      TsFnOrConstructorType(fn_or_con_type) => {
-        TsTypeDef::ts_fn_or_constructor_type(module_info, fn_or_con_type)
+      TSType::TSAnyKeyword(_) => TsTypeDef::keyword("any"),
+      TSType::TSUnknownKeyword(_) => TsTypeDef::keyword("unknown"),
+      TSType::TSNumberKeyword(_) => TsTypeDef::keyword("number"),
+      TSType::TSObjectKeyword(_) => TsTypeDef::keyword("object"),
+      TSType::TSBooleanKeyword(_) => TsTypeDef::keyword("boolean"),
+      TSType::TSBigIntKeyword(_) => TsTypeDef::keyword("bigint"),
+      TSType::TSStringKeyword(_) => TsTypeDef::keyword("string"),
+      TSType::TSSymbolKeyword(_) => TsTypeDef::keyword("symbol"),
+      TSType::TSVoidKeyword(_) => TsTypeDef::keyword("void"),
+      TSType::TSUndefinedKeyword(_) => TsTypeDef::keyword("undefined"),
+      TSType::TSNullKeyword(_) => TsTypeDef::keyword("null"),
+      TSType::TSNeverKeyword(_) => TsTypeDef::keyword("never"),
+      TSType::TSIntrinsicKeyword(_) => TsTypeDef::keyword("intrinsic"),
+      TSType::TSThisType(this_type) => TsTypeDef::ts_this_type(this_type),
+      TSType::TSFunctionType(fn_type) => {
+        TsTypeDef::ts_fn_type(module_info, fn_type)
       }
-      TsTypeRef(type_ref) => TsTypeDef::ts_type_ref(module_info, type_ref),
-      TsTypeQuery(type_query) => TsTypeDef::ts_type_query(type_query),
-      TsTypeLit(type_literal) => {
+      TSType::TSConstructorType(ctor_type) => {
+        TsTypeDef::ts_constructor_type(module_info, ctor_type)
+      }
+      TSType::TSTypeReference(type_ref) => {
+        TsTypeDef::ts_type_ref(module_info, type_ref)
+      }
+      TSType::TSTypeQuery(type_query) => TsTypeDef::ts_type_query(type_query),
+      TSType::TSTypeLiteral(type_literal) => {
         TsTypeDef::ts_type_lit(module_info, type_literal)
       }
-      TsArrayType(array_type) => {
+      TSType::TSArrayType(array_type) => {
         TsTypeDef::ts_array_type(module_info, array_type)
       }
-      TsTupleType(tuple_type) => {
+      TSType::TSTupleType(tuple_type) => {
         TsTypeDef::ts_tuple_type(module_info, tuple_type)
       }
-      TsOptionalType(optional_type) => {
-        TsTypeDef::ts_optional_type(module_info, optional_type)
+      TSType::TSUnionType(union_type) => {
+        TsTypeDef::ts_union_type(module_info, union_type)
       }
-      TsRestType(rest_type) => TsTypeDef::ts_rest_type(module_info, rest_type),
-      TsUnionOrIntersectionType(union_or_inter) => {
-        TsTypeDef::ts_union_or_intersection_type(module_info, union_or_inter)
+      TSType::TSIntersectionType(intersection_type) => {
+        TsTypeDef::ts_intersection_type(module_info, intersection_type)
       }
-      TsConditionalType(conditional_type) => {
+      TSType::TSConditionalType(conditional_type) => {
         TsTypeDef::ts_conditional_type(module_info, conditional_type)
       }
-      TsInferType(infer_type) => {
+      TSType::TSInferType(infer_type) => {
         TsTypeDef::ts_infer_type(module_info, infer_type)
       }
-      TsParenthesizedType(paren_type) => {
+      TSType::TSParenthesizedType(paren_type) => {
         TsTypeDef::ts_parenthesized_type(module_info, paren_type)
       }
-      TsTypeOperator(type_op_type) => {
+      TSType::TSTypeOperatorType(type_op_type) => {
         TsTypeDef::ts_type_operator(module_info, type_op_type)
       }
-      TsIndexedAccessType(indexed_access_type) => {
+      TSType::TSIndexedAccessType(indexed_access_type) => {
         TsTypeDef::ts_indexed_access_type(module_info, indexed_access_type)
       }
-      TsMappedType(mapped_type) => {
+      TSType::TSMappedType(mapped_type) => {
         TsTypeDef::ts_mapped_type(module_info, mapped_type)
       }
-      TsLitType(lit_type) => TsTypeDef::ts_lit_type(module_info, lit_type),
-      TsTypePredicate(type_predicate_type) => {
+      TSType::TSLiteralType(lit_type) => {
+        TsTypeDef::ts_lit_type(module_info, lit_type)
+      }
+      TSType::TSTypePredicate(type_predicate_type) => {
         TsTypeDef::ts_type_predicate(module_info, type_predicate_type)
       }
-      TsImportType(import_type) => {
+      TSType::TSImportType(import_type) => {
         TsTypeDef::ts_import_type(module_info, import_type)
       }
+      TSType::TSNamedTupleMember(named_tuple_member) => {
+        TsTypeDef::ts_named_tuple_member(module_info, named_tuple_member)
+      }
+      TSType::TSTemplateLiteralType(tpl_type) => {
+        TsTypeDef::ts_template_literal_type(module_info, tpl_type)
+      }
+      TSType::JSDocNullableType(_)
+      | TSType::JSDocNonNullableType(_)
+      | TSType::JSDocUnknownType(_) => TsTypeDef::keyword("unknown"),
     }
   }
 }
 
-fn ts_entity_name_to_name(entity_name: &TsEntityName) -> String {
-  use deno_ast::swc::ast::TsEntityName::*;
+pub(crate) type Id = (String, usize);
 
-  match entity_name {
-    Ident(ident) => ident.sym.to_string(),
-    TsQualifiedName(ts_qualified_name) => {
-      let left = ts_entity_name_to_name(&ts_qualified_name.left);
-      let right = ts_qualified_name.right.sym.to_string();
+pub(crate) fn binding_identifier_to_id(ident: &BindingIdentifier) -> Id {
+  let ctxt = ident
+    .symbol_id
+    .get()
+    .map(|symbol_id| symbol_id.index() + 1)
+    .unwrap_or(0);
+  (ident.name.to_string(), ctxt)
+}
+
+pub(crate) fn identifier_reference_to_id(
+  module_info: &EsModuleInfo,
+  ident: &IdentifierReference,
+) -> Id {
+  let ctxt = ident
+    .reference_id
+    .get()
+    .zip(module_info.scoping())
+    .and_then(|(reference_id, scoping)| {
+      scoping.get_reference(reference_id).symbol_id()
+    })
+    .map(|symbol_id| symbol_id.index() + 1)
+    .unwrap_or(0);
+  (ident.name.to_string(), ctxt)
+}
+
+fn ts_type_name_to_name(type_name: &TSTypeName) -> String {
+  match type_name {
+    TSTypeName::IdentifierReference(ident) => ident.name.to_string(),
+    TSTypeName::QualifiedName(ts_qualified_name) => {
+      let left = ts_type_name_to_name(&ts_qualified_name.left);
+      let right = ts_qualified_name.right.name.to_string();
+      format!("{}.{}", left, right)
+    }
+    TSTypeName::ThisExpression(_) => "this".to_string(),
+  }
+}
+
+fn ts_type_name_root_ident<'a>(
+  type_name: &'a TSTypeName<'a>,
+) -> Option<&'a IdentifierReference<'a>> {
+  match type_name {
+    TSTypeName::IdentifierReference(ident) => Some(ident),
+    TSTypeName::QualifiedName(ts_qualified_name) => {
+      ts_type_name_root_ident(&ts_qualified_name.left)
+    }
+    TSTypeName::ThisExpression(_) => None,
+  }
+}
+
+fn ts_type_query_expr_name_to_name(expr_name: &TSTypeQueryExprName) -> String {
+  match expr_name {
+    TSTypeQueryExprName::TSImportType(import_type) => {
+      import_type.source.value.to_string_lossy()
+    }
+    TSTypeQueryExprName::IdentifierReference(ident) => ident.name.to_string(),
+    TSTypeQueryExprName::QualifiedName(qualified) => {
+      let left = ts_type_name_to_name(&qualified.left);
+      let right = qualified.right.name.to_string();
+      format!("{}.{}", left, right)
+    }
+    TSTypeQueryExprName::ThisExpression(_) => "this".to_string(),
+  }
+}
+
+fn ts_import_type_qualifier_to_name(
+  qualifier: &TSImportTypeQualifier,
+) -> String {
+  match qualifier {
+    TSImportTypeQualifier::Identifier(ident) => ident.name.to_string(),
+    TSImportTypeQualifier::QualifiedName(qualified) => {
+      let left = ts_import_type_qualifier_to_name(&qualified.left);
+      let right = qualified.right.name.to_string();
       format!("{}.{}", left, right)
     }
   }
 }
 
-fn ts_entity_name_root_ident(entity_name: &TsEntityName) -> &Ident {
-  match entity_name {
-    TsEntityName::Ident(ident) => ident,
-    TsEntityName::TsQualifiedName(ts_qualified_name) => {
-      ts_entity_name_root_ident(&ts_qualified_name.left)
-    }
-  }
-}
-
-fn expr_root_ident(expr: &Expr) -> Option<&Ident> {
-  match expr {
-    Expr::Ident(ident) => Some(ident),
-    Expr::Member(member_expr) => expr_root_ident(&member_expr.obj),
-    _ => None,
+fn ts_type_predicate_name_to_this_or_ident(
+  name: &TSTypePredicateName,
+) -> ThisOrIdent {
+  match name {
+    TSTypePredicateName::This(_) => ThisOrIdent::This,
+    TSTypePredicateName::Identifier(ident) => ThisOrIdent::Identifier {
+      name: ident.name.to_string(),
+    },
   }
 }
 
 fn resolve_type_ref(
   module_info: &EsModuleInfo,
-  ident: &Ident,
+  ident: &IdentifierReference,
 ) -> Option<TypeRefResolution> {
-  if let Some(symbol) = module_info.symbol_from_swc(&ident.to_id()) {
-    if let Some(file_dep) = symbol.file_dep() {
+  if ident.reference_id.get().is_none()
+    && let Some(resolution) =
+      crate::js_doc::jsdoc_type_ref_resolution(module_info, &ident.name)
+  {
+    return resolution;
+  }
+  let mut id = identifier_reference_to_id(module_info, ident);
+  // The binding semantic analysis resolved the reference to, if it ran.
+  let reference_symbol_id =
+    match (ident.reference_id.get(), module_info.scoping()) {
+      (Some(reference_id), Some(scoping)) => {
+        match scoping.get_reference(reference_id).symbol_id() {
+          Some(mut symbol_id) => {
+            // swc's resolver did not bind `infer X` type parameters, so a
+            // reference to one resolved to the next binding of that name
+            // outside the conditional type, or was unresolved without one
+            while is_infer_type_param(module_info, scoping, symbol_id) {
+              let outer = scoping
+                .scope_parent_id(scoping.symbol_scope_id(symbol_id))
+                .and_then(|scope_id| {
+                  scoping.find_binding(scope_id, ident.name.as_str().into())
+                });
+              symbol_id = outer?;
+            }
+            id = (ident.name.to_string(), symbol_id.index() + 1);
+            Some(symbol_id)
+          }
+          None => None,
+        }
+      }
+      // not semantically analyzed (e.g. a type parsed from a JSDoc tag)
+      _ => None,
+    };
+  if let Some(symbol) = module_info.symbol_from_swc(&id) {
+    return if let Some(file_dep) = symbol.file_dep() {
       Some(TypeRefResolution::Import {
         specifier: file_dep.specifier.clone(),
         name: file_dep.name.maybe_name().map(|s| s.to_string()),
       })
     } else {
       Some(TypeRefResolution::Local)
-    }
-  } else if ident.ctxt != module_info.source().unresolved_context() {
-    // The identifier has a resolved syntax context but is not a module-level
-    // symbol — it's a type parameter or other locally-scoped binding.
-    let origin = find_type_param_origin(module_info, &ident.to_id());
-    Some(TypeRefResolution::TypeParam {
-      declaring_name: origin.as_ref().map(|o| o.0.clone()),
-      declaring_kind: origin.as_ref().map(|o| o.1.clone()),
+    };
+  }
+  // A reference that semantic analysis resolved to nothing is an unresolved
+  // identifier: a global type (Promise, Array, etc.) or truly unresolvable.
+  if ident.reference_id.get().is_some()
+    && module_info.scoping().is_some()
+    && reference_symbol_id.is_none()
+  {
+    return None;
+  }
+  // The identifier resolved to a binding that is not a module-level symbol:
+  // it's a type parameter or other locally-scoped binding.
+  let origin = reference_symbol_id.and_then(|symbol_id| {
+    module_info.scoping().and_then(|scoping| {
+      type_param_declaring_info(module_info, scoping.symbol_span(symbol_id))
     })
-  } else if crate::js_doc::is_js_doc_type_alias(module_info, &ident.sym) {
-    // A JSDoc `@typedef` or `@callback`, which declares a type alias in
-    // JavaScript but no symbol in the module.
-    Some(TypeRefResolution::Local)
-  } else {
-    // Unresolved identifier — a global type (Promise, Array, etc.)
-    // or truly unresolvable.
-    None
-  }
+  });
+  Some(TypeRefResolution::TypeParam {
+    declaring_name: origin.as_ref().and_then(|o| o.0.clone()),
+    declaring_kind: origin.as_ref().and_then(|o| o.1.clone()),
+  })
 }
 
-/// Walks the module AST to find which declaration owns a type parameter.
-fn find_type_param_origin(
+/// Whether the symbol is a type parameter introduced by an `infer X` type.
+fn is_infer_type_param(
   module_info: &EsModuleInfo,
-  target_id: &Id,
-) -> Option<(String, TypeParamDeclaringKind)> {
-  use deno_ast::ModuleItemRef;
-
-  let program = module_info.source().program_ref();
-
-  for item in program.body() {
-    match item {
-      ModuleItemRef::ModuleDecl(ModuleDecl::ExportDecl(export)) => {
-        if let Some(origin) = find_type_param_in_decl(&export.decl, target_id) {
-          return Some(origin);
-        }
-      }
-      ModuleItemRef::Stmt(Stmt::Decl(decl)) => {
-        if let Some(origin) = find_type_param_in_decl(decl, target_id) {
-          return Some(origin);
-        }
-      }
-      ModuleItemRef::ModuleDecl(ModuleDecl::ExportDefaultDecl(export)) => {
-        match &export.decl {
-          DefaultDecl::Class(class_expr) => {
-            if let Some(origin) = find_type_param_in_class(
-              &class_expr.class,
-              class_expr
-                .ident
-                .as_ref()
-                .map(|i| i.sym.as_ref())
-                .unwrap_or("default"),
-              target_id,
-            ) {
-              return Some(origin);
-            }
-          }
-          DefaultDecl::Fn(fn_expr) => {
-            if has_type_param(&fn_expr.function.type_params, target_id) {
-              let name = fn_expr
-                .ident
-                .as_ref()
-                .map(|i| i.sym.to_string())
-                .unwrap_or_else(|| "default".to_string());
-              return Some((name, TypeParamDeclaringKind::Function));
-            }
-          }
-          DefaultDecl::TsInterfaceDecl(iface) => {
-            if let Some(origin) = find_type_param_in_interface(iface, target_id)
-            {
-              return Some(origin);
-            }
-          }
-        }
-      }
-      _ => {}
-    }
-  }
-
-  None
+  scoping: &deno_ast::oxc::semantic::Scoping,
+  symbol_id: deno_ast::oxc::semantic::SymbolId,
+) -> bool {
+  let span = scoping.symbol_span(symbol_id);
+  module_info
+    .source_text()
+    .get(..span.start as usize)
+    .is_some_and(|text| text.trim_end().ends_with("infer"))
 }
 
-fn find_type_param_in_decl(
-  decl: &Decl,
-  target_id: &Id,
+/// Finds the declaration owning the type parameter whose name is at
+/// `type_param_span`: a module-level function, class, interface or type alias
+/// (also inside a namespace), or a method of a class or interface.
+fn type_param_declaring_info(
+  module_info: &EsModuleInfo,
+  type_param_span: Span,
+) -> Option<(Option<String>, Option<TypeParamDeclaringKind>)> {
+  statements_type_param_origin(module_info.statements(), type_param_span)
+    .map(|(name, kind)| (Some(name), Some(kind)))
+}
+
+fn statements_type_param_origin(
+  statements: &[Statement],
+  type_param_span: Span,
 ) -> Option<(String, TypeParamDeclaringKind)> {
-  match decl {
-    Decl::Class(class_decl) => find_type_param_in_class(
-      &class_decl.class,
-      class_decl.ident.sym.as_ref(),
-      target_id,
+  statements.iter().find_map(|stmt| match stmt {
+    Statement::ExportDeclaration(export) => {
+      declaration_type_param_origin(&export.declaration, type_param_span)
+    }
+    Statement::ExportDefaultDeclaration(export) => {
+      export_default_type_param_origin(export, type_param_span)
+    }
+    stmt => stmt.as_declaration().and_then(|declaration| {
+      declaration_type_param_origin(declaration, type_param_span)
+    }),
+  })
+}
+
+fn declaration_type_param_origin(
+  declaration: &Declaration,
+  type_param_span: Span,
+) -> Option<(String, TypeParamDeclaringKind)> {
+  match declaration {
+    Declaration::FunctionDeclaration(function) => {
+      declares_type_param(function.type_parameters.as_deref(), type_param_span)
+        .then(|| {
+          (
+            function
+              .id
+              .as_ref()
+              .map(|id| id.name.to_string())
+              .unwrap_or_else(|| "default".to_string()),
+            TypeParamDeclaringKind::Function,
+          )
+        })
+    }
+    Declaration::ClassDeclaration(class) => class_type_param_origin(
+      class,
+      class
+        .id
+        .as_ref()
+        .map(|id| id.name.as_str())
+        .unwrap_or("default"),
+      type_param_span,
     ),
-    Decl::Fn(fn_decl) => {
-      if has_type_param(&fn_decl.function.type_params, target_id) {
-        Some((
-          fn_decl.ident.sym.to_string(),
-          TypeParamDeclaringKind::Function,
-        ))
-      } else {
-        None
-      }
+    Declaration::TSInterfaceDeclaration(interface_decl) => {
+      interface_type_param_origin(interface_decl, type_param_span)
     }
-    Decl::TsInterface(iface) => find_type_param_in_interface(iface, target_id),
-    Decl::TsTypeAlias(alias) => {
-      if has_type_param(&alias.type_params, target_id) {
-        Some((alias.id.sym.to_string(), TypeParamDeclaringKind::TypeAlias))
-      } else {
-        None
+    Declaration::TSTypeAliasDeclaration(type_alias) => declares_type_param(
+      type_alias.type_parameters.as_deref(),
+      type_param_span,
+    )
+    .then(|| {
+      (
+        type_alias.id.name.to_string(),
+        TypeParamDeclaringKind::TypeAlias,
+      )
+    }),
+    Declaration::TSNamespaceDeclaration(namespace) => match &namespace.body {
+      TSNamespaceDeclarationBody::TSModuleBlock(block) => {
+        statements_type_param_origin(&block.body, type_param_span)
       }
+      TSNamespaceDeclarationBody::TSNamespaceDeclaration(_) => None,
+    },
+    _ => None,
+  }
+}
+
+fn export_default_type_param_origin(
+  export: &ExportDefaultDeclaration,
+  type_param_span: Span,
+) -> Option<(String, TypeParamDeclaringKind)> {
+  match &export.declaration {
+    ExportDefaultDeclarationKind::FunctionDeclaration(function) => {
+      declares_type_param(function.type_parameters.as_deref(), type_param_span)
+        .then(|| {
+          (
+            function
+              .id
+              .as_ref()
+              .map(|id| id.name.to_string())
+              .unwrap_or_else(|| "default".to_string()),
+            TypeParamDeclaringKind::Function,
+          )
+        })
     }
-    Decl::TsModule(ts_module) => {
-      // Check declarations inside namespaces
-      if let Some(TsNamespaceBody::TsModuleBlock(block)) = &ts_module.body {
-        for item in &block.body {
-          let inner_decl = match item {
-            ModuleItem::ModuleDecl(ModuleDecl::ExportDecl(export)) => {
-              Some(&export.decl)
-            }
-            ModuleItem::Stmt(Stmt::Decl(decl)) => Some(decl),
-            _ => None,
-          };
-          if let Some(origin) = inner_decl.and_then(|inner_decl| {
-            find_type_param_in_decl(inner_decl, target_id)
-          }) {
-            return Some(origin);
-          }
-        }
-      }
-      None
+    ExportDefaultDeclarationKind::ClassDeclaration(class) => {
+      class_type_param_origin(
+        class,
+        class
+          .id
+          .as_ref()
+          .map(|id| id.name.as_str())
+          .unwrap_or("default"),
+        type_param_span,
+      )
+    }
+    ExportDefaultDeclarationKind::TSInterfaceDeclaration(interface_decl) => {
+      interface_type_param_origin(interface_decl, type_param_span)
     }
     _ => None,
   }
 }
 
-fn find_type_param_in_class(
+fn class_type_param_origin(
   class: &Class,
   class_name: &str,
-  target_id: &Id,
+  type_param_span: Span,
 ) -> Option<(String, TypeParamDeclaringKind)> {
-  if has_type_param(&class.type_params, target_id) {
+  if declares_type_param(class.type_parameters.as_deref(), type_param_span) {
     return Some((class_name.to_string(), TypeParamDeclaringKind::Class));
   }
-
-  // Check method type params
-  for member in &class.body {
-    if let ClassMember::Method(method) = member
-      && has_type_param(&method.function.type_params, target_id)
+  class.body.body.iter().find_map(|member| match member {
+    ClassElement::MethodDefinition(method)
+      if !method.key.is_private_identifier()
+        && declares_type_param(
+          method.value.type_parameters.as_deref(),
+          type_param_span,
+        ) =>
     {
-      let method_name = simple_prop_name(&method.key);
-      return Some((method_name, TypeParamDeclaringKind::Method));
+      let name = match &method.key {
+        PropertyKey::StaticIdentifier(ident) => ident.name.to_string(),
+        PropertyKey::StaticStringLiteral(str_) => str_.value.to_string_lossy(),
+        PropertyKey::StaticNumericLiteral(num) => num.value.to_string(),
+        PropertyKey::StaticBigIntLiteral(num) => num.value.to_string(),
+        _ => "[computed]".to_string(),
+      };
+      Some((name, TypeParamDeclaringKind::Method))
     }
-  }
-
-  None
+    _ => None,
+  })
 }
 
-fn find_type_param_in_interface(
-  iface: &TsInterfaceDecl,
-  target_id: &Id,
+fn interface_type_param_origin(
+  interface_decl: &TSInterfaceDeclaration,
+  type_param_span: Span,
 ) -> Option<(String, TypeParamDeclaringKind)> {
-  if has_type_param(&iface.type_params, target_id) {
-    return Some((iface.id.sym.to_string(), TypeParamDeclaringKind::Interface));
+  if declares_type_param(
+    interface_decl.type_parameters.as_deref(),
+    type_param_span,
+  ) {
+    return Some((
+      interface_decl.id.name.to_string(),
+      TypeParamDeclaringKind::Interface,
+    ));
   }
-
-  // Check method type params
-  for member in &iface.body.body {
-    match member {
-      TsTypeElement::TsMethodSignature(method) => {
-        if has_type_param(&method.type_params, target_id) {
-          let method_name = simple_expr_name(&method.key);
-          return Some((method_name, TypeParamDeclaringKind::Method));
-        }
+  interface_decl.body.body.iter().find_map(|member| {
+    let (type_params, name) = match member {
+      TSSignature::TSMethodSignature(method) => (
+        method.type_parameters.as_deref(),
+        // as swc, which only named methods with an identifier key
+        match &method.key {
+          PropertyKey::StaticIdentifier(ident) if !method.key.is_computed() => {
+            ident.name.to_string()
+          }
+          _ => "[computed]".to_string(),
+        },
+      ),
+      TSSignature::TSConstructSignatureDeclaration(ctor) => {
+        (ctor.type_parameters.as_deref(), "new".to_string())
       }
-      TsTypeElement::TsConstructSignatureDecl(ctor) => {
-        if has_type_param(&ctor.type_params, target_id) {
-          return Some(("new".to_string(), TypeParamDeclaringKind::Method));
-        }
+      TSSignature::TSCallSignatureDeclaration(call) => {
+        (call.type_parameters.as_deref(), "call".to_string())
       }
-      TsTypeElement::TsCallSignatureDecl(call) => {
-        if has_type_param(&call.type_params, target_id) {
-          return Some(("call".to_string(), TypeParamDeclaringKind::Method));
-        }
-      }
-      _ => {}
-    }
-  }
-
-  None
+      _ => return None,
+    };
+    declares_type_param(type_params, type_param_span)
+      .then_some((name, TypeParamDeclaringKind::Method))
+  })
 }
 
-fn simple_prop_name(prop_name: &PropName) -> String {
-  match prop_name {
-    PropName::Ident(ident) => ident.sym.to_string(),
-    PropName::Str(str_) => str_.value.to_string_lossy().into_owned(),
-    PropName::Num(num) => num.value.to_string(),
-    PropName::BigInt(num) => num.value.to_string(),
-    PropName::Computed(_) => "[computed]".to_string(),
-  }
-}
-
-fn simple_expr_name(expr: &Expr) -> String {
-  match expr {
-    Expr::Ident(ident) => ident.sym.to_string(),
-    _ => "[computed]".to_string(),
-  }
-}
-
-fn has_type_param(
-  type_params: &Option<Box<TsTypeParamDecl>>,
-  target_id: &Id,
+/// Whether `type_params` declares the type parameter whose name is at
+/// `type_param_span`. Only its name counts: a type parameter declared within
+/// another's constraint or default, such as a mapped type's key, belongs to
+/// no declaration.
+fn declares_type_param(
+  type_params: Option<&TSTypeParameterDeclaration>,
+  type_param_span: Span,
 ) -> bool {
-  type_params
-    .as_ref()
-    .is_some_and(|tp| tp.params.iter().any(|p| p.name.to_id() == *target_id))
+  type_params.is_some_and(|type_params| {
+    type_params
+      .params
+      .iter()
+      .any(|param| param.name.span == type_param_span)
+  })
+}
+
+fn ts_tuple_element_to_ts_type_def(
+  module_info: &EsModuleInfo,
+  elem: &TSTupleElement,
+) -> TsTypeDef {
+  match elem {
+    TSTupleElement::TSOptionalType(opt) => {
+      TsTypeDef::ts_optional_type(module_info, opt)
+    }
+    TSTupleElement::TSRestType(rest) => {
+      TsTypeDef::ts_rest_type(module_info, rest)
+    }
+    TSTupleElement::TSAnyKeyword(_) => TsTypeDef::keyword("any"),
+    TSTupleElement::TSUnknownKeyword(_) => TsTypeDef::keyword("unknown"),
+    TSTupleElement::TSNumberKeyword(_) => TsTypeDef::keyword("number"),
+    TSTupleElement::TSObjectKeyword(_) => TsTypeDef::keyword("object"),
+    TSTupleElement::TSBooleanKeyword(_) => TsTypeDef::keyword("boolean"),
+    TSTupleElement::TSBigIntKeyword(_) => TsTypeDef::keyword("bigint"),
+    TSTupleElement::TSStringKeyword(_) => TsTypeDef::keyword("string"),
+    TSTupleElement::TSSymbolKeyword(_) => TsTypeDef::keyword("symbol"),
+    TSTupleElement::TSVoidKeyword(_) => TsTypeDef::keyword("void"),
+    TSTupleElement::TSUndefinedKeyword(_) => TsTypeDef::keyword("undefined"),
+    TSTupleElement::TSNullKeyword(_) => TsTypeDef::keyword("null"),
+    TSTupleElement::TSNeverKeyword(_) => TsTypeDef::keyword("never"),
+    TSTupleElement::TSIntrinsicKeyword(_) => TsTypeDef::keyword("intrinsic"),
+    TSTupleElement::TSThisType(t) => TsTypeDef::ts_this_type(t),
+    TSTupleElement::TSFunctionType(t) => TsTypeDef::ts_fn_type(module_info, t),
+    TSTupleElement::TSConstructorType(t) => {
+      TsTypeDef::ts_constructor_type(module_info, t)
+    }
+    TSTupleElement::TSTypeReference(t) => {
+      TsTypeDef::ts_type_ref(module_info, t)
+    }
+    TSTupleElement::TSTypeQuery(t) => TsTypeDef::ts_type_query(t),
+    TSTupleElement::TSTypeLiteral(t) => TsTypeDef::ts_type_lit(module_info, t),
+    TSTupleElement::TSArrayType(t) => TsTypeDef::ts_array_type(module_info, t),
+    TSTupleElement::TSTupleType(t) => TsTypeDef::ts_tuple_type(module_info, t),
+    TSTupleElement::TSUnionType(t) => TsTypeDef::ts_union_type(module_info, t),
+    TSTupleElement::TSIntersectionType(t) => {
+      TsTypeDef::ts_intersection_type(module_info, t)
+    }
+    TSTupleElement::TSConditionalType(t) => {
+      TsTypeDef::ts_conditional_type(module_info, t)
+    }
+    TSTupleElement::TSInferType(t) => TsTypeDef::ts_infer_type(module_info, t),
+    TSTupleElement::TSParenthesizedType(t) => {
+      TsTypeDef::ts_parenthesized_type(module_info, t)
+    }
+    TSTupleElement::TSTypeOperatorType(t) => {
+      TsTypeDef::ts_type_operator(module_info, t)
+    }
+    TSTupleElement::TSIndexedAccessType(t) => {
+      TsTypeDef::ts_indexed_access_type(module_info, t)
+    }
+    TSTupleElement::TSMappedType(t) => {
+      TsTypeDef::ts_mapped_type(module_info, t)
+    }
+    TSTupleElement::TSLiteralType(t) => TsTypeDef::ts_lit_type(module_info, t),
+    TSTupleElement::TSTypePredicate(t) => {
+      TsTypeDef::ts_type_predicate(module_info, t)
+    }
+    TSTupleElement::TSImportType(t) => {
+      TsTypeDef::ts_import_type(module_info, t)
+    }
+    TSTupleElement::TSNamedTupleMember(t) => {
+      TsTypeDef::ts_named_tuple_member(module_info, t)
+    }
+    TSTupleElement::TSTemplateLiteralType(t) => {
+      TsTypeDef::ts_template_literal_type(module_info, t)
+    }
+    TSTupleElement::JSDocNullableType(_)
+    | TSTupleElement::JSDocNonNullableType(_)
+    | TSTupleElement::JSDocUnknownType(_) => TsTypeDef::keyword("unknown"),
+  }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -1079,20 +1369,21 @@ pub struct TsFnOrConstructorDef {
 }
 
 impl TsFnOrConstructorDef {
-  fn arrow_expr(module_info: &EsModuleInfo, expr: &ArrowExpr) -> Self {
-    let params = expr
-      .params
-      .iter()
-      .map(|pat| pat_to_param_def(module_info, pat))
-      .collect();
+  fn arrow_expr(
+    module_info: &EsModuleInfo,
+    expr: &ArrowFunctionExpression,
+  ) -> Self {
+    let params = formal_params_to_param_defs(module_info, None, &expr.params);
     let ts_type = expr
       .return_type
       .as_deref()
-      .map(|return_type| TsTypeDef::new(module_info, &return_type.type_ann))
+      .map(|return_type| {
+        TsTypeDef::new(module_info, &return_type.type_annotation)
+      })
       .unwrap_or_else(|| TsTypeDef::keyword("unknown"));
     let type_params = maybe_type_param_decl_to_type_param_defs(
       module_info,
-      expr.type_params.as_deref(),
+      expr.type_parameters.as_deref(),
     );
 
     Self {
@@ -1103,22 +1394,22 @@ impl TsFnOrConstructorDef {
     }
   }
 
-  fn fn_expr(module_info: &EsModuleInfo, expr: &FnExpr) -> Self {
-    let params = expr
-      .function
-      .params
-      .iter()
-      .map(|param| pat_to_param_def(module_info, &param.pat))
-      .collect();
+  fn fn_expr(module_info: &EsModuleInfo, expr: &Function) -> Self {
+    let params = formal_params_to_param_defs(
+      module_info,
+      expr.this_param.as_deref(),
+      &expr.params,
+    );
     let ts_type = expr
-      .function
       .return_type
       .as_deref()
-      .map(|return_type| TsTypeDef::new(module_info, &return_type.type_ann))
+      .map(|return_type| {
+        TsTypeDef::new(module_info, &return_type.type_annotation)
+      })
       .unwrap_or_else(|| TsTypeDef::keyword("unknown"));
     let type_params = maybe_type_param_decl_to_type_param_defs(
       module_info,
-      expr.function.type_params.as_deref(),
+      expr.type_parameters.as_deref(),
     );
 
     Self {
@@ -1486,18 +1777,6 @@ pub enum ThisOrIdent {
   Identifier { name: String },
 }
 
-impl From<&TsThisTypeOrIdent> for ThisOrIdent {
-  fn from(other: &TsThisTypeOrIdent) -> ThisOrIdent {
-    use TsThisTypeOrIdent::*;
-    match other {
-      TsThisType(_) => Self::This,
-      Ident(ident) => Self::Identifier {
-        name: ident.sym.to_string(),
-      },
-    }
-  }
-}
-
 /// ```ts
 /// function foo(param: any): asserts param is SomeType { ... }
 ///                           ^^^^^^^ ^^^^^    ^^^^^^^^
@@ -1537,7 +1816,7 @@ impl Display for TsTypePredicateDef {
 }
 
 impl TsTypeDef {
-  pub fn number_literal(num: &Number) -> Self {
+  pub fn number_literal(num: &NumericLiteral) -> Self {
     Self::number_value(num.value)
   }
 
@@ -1553,8 +1832,8 @@ impl TsTypeDef {
     Self::literal(repr, lit)
   }
 
-  pub fn string_literal(str_node: &Str) -> Self {
-    Self::string_value(str_node.value.to_string_lossy().into_owned())
+  pub fn string_literal(str_node: &StringLiteral) -> Self {
+    Self::string_value(str_node.value.to_string_lossy())
   }
 
   pub fn string_value(value: String) -> Self {
@@ -1569,7 +1848,10 @@ impl TsTypeDef {
     Self::literal(repr, lit)
   }
 
-  pub fn tpl_literal(types: Vec<TsTypeDef>, quasis: &[TplElement]) -> Self {
+  pub fn tpl_literal(
+    types: Vec<TsTypeDef>,
+    quasis: &[TemplateElement],
+  ) -> Self {
     let mut types_out: Vec<(Self, String)> = Vec::new();
     for ts_type in types {
       let repr = format!("${{{}}}", ts_type);
@@ -1577,7 +1859,7 @@ impl TsTypeDef {
     }
     let mut qasis_out: Vec<(Self, String)> = Vec::new();
     for quasi in quasis {
-      let repr = quasi.raw.to_string();
+      let repr = quasi.value.raw.to_string();
       let lit = LiteralDef {
         kind: LiteralDefKind::String,
         number: None,
@@ -1611,7 +1893,7 @@ impl TsTypeDef {
     Self::literal(repr, lit)
   }
 
-  pub fn bool_literal(bool_node: &Bool) -> Self {
+  pub fn bool_literal(bool_node: &BooleanLiteral) -> Self {
     Self::bool_value(bool_node.value)
   }
 
@@ -1627,12 +1909,19 @@ impl TsTypeDef {
     Self::literal(repr, lit)
   }
 
-  pub fn bigint_literal(bigint_node: &BigInt) -> Self {
-    let repr = bigint_node.value.to_string();
+  pub fn bigint_literal(bigint_node: &BigIntLiteral) -> Self {
+    let repr = bigint_node
+      .raw
+      .as_ref()
+      .map(|r| {
+        let s = r.as_str();
+        s.strip_suffix('n').unwrap_or(s).to_string()
+      })
+      .unwrap_or_default();
     let lit = LiteralDef {
       kind: LiteralDefKind::BigInt,
       number: None,
-      string: Some(bigint_node.value.to_string()),
+      string: Some(repr.clone()),
       ts_types: None,
       boolean: None,
     };
@@ -1698,86 +1987,120 @@ impl TsTypeDef {
 
 pub(crate) fn infer_ts_type_from_expr(
   module_info: &EsModuleInfo,
-  expr: &Expr,
+  expr: &Expression,
   is_const: bool,
 ) -> Option<TsTypeDef> {
   match expr {
-    Expr::Array(arr_lit) => {
+    Expression::ArrayExpression(arr_lit) => {
       // e.g.) const n = ["a", 1];
       infer_ts_type_from_arr_lit(module_info, arr_lit, false)
     }
-    Expr::Arrow(expr) => {
+    Expression::ArrowFunctionExpression(expr) => {
       // e.g.) const f = (a: string): void => {};
       infer_ts_type_from_arrow_expr(module_info, expr)
     }
-    Expr::Fn(expr) => {
+    Expression::FunctionExpression(expr) => {
       // e.g.) const f = function a(a:string): void {};
       infer_ts_type_from_fn_expr(module_info, expr)
     }
-    Expr::Lit(lit) => {
-      // e.g.) const n = 100;
-      infer_ts_type_from_lit(lit, is_const)
+    Expression::NumericLiteral(num) => {
+      if is_const {
+        Some(TsTypeDef::number_literal(num))
+      } else {
+        Some(TsTypeDef::number_with_repr("number"))
+      }
     }
-    Expr::New(expr) => {
+    Expression::StringLiteral(str_) => {
+      if is_const && str_.value.len() < 100 {
+        Some(TsTypeDef::string_literal(str_))
+      } else {
+        Some(TsTypeDef::string_with_repr("string"))
+      }
+    }
+    Expression::BooleanLiteral(bool_) => {
+      if is_const {
+        Some(TsTypeDef::bool_literal(bool_))
+      } else {
+        Some(TsTypeDef::bool_with_repr("boolean"))
+      }
+    }
+    Expression::BigIntLiteral(bigint_) => {
+      if is_const {
+        Some(TsTypeDef::bigint_literal(bigint_))
+      } else {
+        Some(TsTypeDef::bigint_with_repr("bigint"))
+      }
+    }
+    Expression::RegExpLiteral(regex) => {
+      Some(TsTypeDef::regexp(regex.regex.pattern.text.to_string()))
+    }
+    Expression::NullLiteral(_) => Some(TsTypeDef::keyword("null")),
+    Expression::NewExpression(expr) => {
       // e.g.) const d = new Date()
       infer_ts_type_from_new_expr(module_info, expr)
     }
-    Expr::Tpl(tpl) => {
+    Expression::TemplateLiteral(tpl) => {
       // e.g.) const s = `hello`;
       Some(infer_ts_type_from_tpl(module_info, tpl, is_const))
     }
-    Expr::TsConstAssertion(assertion) => {
-      // e.g.) const s = [] as const;
-      infer_ts_type_from_const_assertion(module_info, assertion)
+    Expression::TSAsExpression(as_expr) => {
+      if is_const_assertion(&as_expr.type_annotation) {
+        match &as_expr.expression {
+          Expression::ArrayExpression(arr) => {
+            infer_ts_type_from_arr_lit(module_info, arr, true)
+          }
+          _ => infer_ts_type_from_expr(module_info, &as_expr.expression, true),
+        }
+      } else {
+        Some(TsTypeDef::new(module_info, &as_expr.type_annotation))
+      }
     }
-    Expr::Call(expr) => {
+    Expression::CallExpression(expr) => {
       // e.g.) const value = Number(123);
       infer_ts_type_from_call_expr(expr)
     }
-    Expr::Object(obj) => {
+    Expression::ObjectExpression(obj) => {
       // e.g.) const value = {foo: "bar"};
       infer_ts_type_from_obj(module_info, obj)
     }
-    Expr::TsSatisfies(satisfies) => {
+    Expression::TSSatisfiesExpression(satisfies) => {
       // e.g.) const value = {foo: "bar"} satifies Record<string, string>;
-      infer_ts_type_from_expr(module_info, &satisfies.expr, is_const)
+      infer_ts_type_from_expr(module_info, &satisfies.expression, is_const)
     }
-    Expr::Update(_) => {
+    Expression::UpdateExpression(_) => {
       // e.g.) let foo = 0;
       //       const bar = foo++;
       Some(TsTypeDef::number_with_repr("number"))
     }
-    Expr::TsTypeAssertion(assertion) => {
+    Expression::TSTypeAssertion(assertion) => {
       // e.g.) export const foo = <string> 1;
-      Some(TsTypeDef::new(module_info, &assertion.type_ann))
+      Some(TsTypeDef::new(module_info, &assertion.type_annotation))
     }
-    Expr::TsAs(as_expr) => {
-      // e.g.) export const foo = 1 as string;
-      Some(TsTypeDef::new(module_info, &as_expr.type_ann))
-    }
-    Expr::Paren(paren) => {
+    Expression::ParenthesizedExpression(paren) => {
       // e.g.) export const foo = (1);
-      infer_ts_type_from_expr(module_info, &paren.expr, is_const)
+      infer_ts_type_from_expr(module_info, &paren.expression, is_const)
     }
-    Expr::Await(await_expr) => {
+    Expression::AwaitExpression(await_expr) => {
       // e.g.) export const foo = await 1;
-      infer_ts_type_from_expr(module_info, &await_expr.arg, is_const)
+      infer_ts_type_from_expr(module_info, &await_expr.argument, is_const)
     }
-    Expr::Cond(cond) => {
+    Expression::ConditionalExpression(cond) => {
       // e.g.) export const foo = true ? "a" : 1;
-      let left = infer_ts_type_from_expr(module_info, &cond.cons, is_const)?;
-      let right = infer_ts_type_from_expr(module_info, &cond.alt, is_const)?;
+      let left =
+        infer_ts_type_from_expr(module_info, &cond.consequent, is_const)?;
+      let right =
+        infer_ts_type_from_expr(module_info, &cond.alternate, is_const)?;
 
       Some(TsTypeDef {
         kind: TsTypeDefKind::Union(vec![left, right]),
         repr: String::new(),
       })
     }
-    Expr::TsNonNull(non_null) => {
+    Expression::TSNonNullExpression(non_null) => {
       // e.g.) export const foo = (true ? "a" : null)!;
       // e.g.) export const foo = null!;
       let with_null =
-        infer_ts_type_from_expr(module_info, &non_null.expr, is_const)?;
+        infer_ts_type_from_expr(module_info, &non_null.expression, is_const)?;
 
       if let TsTypeDefKind::Union(union) = with_null.kind {
         let mut non_null_union = union
@@ -1807,63 +2130,66 @@ pub(crate) fn infer_ts_type_from_expr(
         None
       }
     }
-    Expr::Bin(bin) => {
+    Expression::BinaryExpression(bin) => {
       // e.g.) export const foo = 1 == "bar";
       // e.g.) export const foo = 1 >> 1;
-      match bin.op {
-        BinaryOp::EqEq
-        | BinaryOp::NotEq
-        | BinaryOp::EqEqEq
-        | BinaryOp::NotEqEq
-        | BinaryOp::Lt
-        | BinaryOp::LtEq
-        | BinaryOp::Gt
-        | BinaryOp::GtEq
-        | BinaryOp::In
-        | BinaryOp::InstanceOf => Some(TsTypeDef::bool_with_repr("boolean")),
-        BinaryOp::LShift
-        | BinaryOp::RShift
-        | BinaryOp::ZeroFillRShift
-        | BinaryOp::Sub
-        | BinaryOp::Mul
-        | BinaryOp::Div
-        | BinaryOp::Mod
-        | BinaryOp::BitOr
-        | BinaryOp::BitXor
-        | BinaryOp::BitAnd
-        | BinaryOp::Exp => Some(TsTypeDef::number_with_repr("number")),
-        BinaryOp::LogicalOr
-        | BinaryOp::LogicalAnd
-        | BinaryOp::NullishCoalescing
-        | BinaryOp::Add => None,
+      match bin.operator {
+        BinaryOperator::Equality
+        | BinaryOperator::Inequality
+        | BinaryOperator::StrictEquality
+        | BinaryOperator::StrictInequality
+        | BinaryOperator::LessThan
+        | BinaryOperator::LessEqualThan
+        | BinaryOperator::GreaterThan
+        | BinaryOperator::GreaterEqualThan
+        | BinaryOperator::In
+        | BinaryOperator::Instanceof => {
+          Some(TsTypeDef::bool_with_repr("boolean"))
+        }
+        BinaryOperator::ShiftLeft
+        | BinaryOperator::ShiftRight
+        | BinaryOperator::ShiftRightZeroFill
+        | BinaryOperator::Subtraction
+        | BinaryOperator::Multiplication
+        | BinaryOperator::Division
+        | BinaryOperator::Remainder
+        | BinaryOperator::BitwiseOR
+        | BinaryOperator::BitwiseXOR
+        | BinaryOperator::BitwiseAnd
+        | BinaryOperator::Exponential => {
+          Some(TsTypeDef::number_with_repr("number"))
+        }
+        BinaryOperator::Addition => None,
       }
     }
-    Expr::This(_)
-    | Expr::Unary(_)
-    | Expr::Assign(_)
-    | Expr::Member(_)
-    | Expr::SuperProp(_)
-    | Expr::Seq(_)
-    | Expr::Ident(_)
-    | Expr::TaggedTpl(_)
-    | Expr::Class(_)
-    | Expr::Yield(_)
-    | Expr::MetaProp(_)
-    | Expr::JSXMember(_)
-    | Expr::JSXNamespacedName(_)
-    | Expr::JSXEmpty(_)
-    | Expr::JSXElement(_)
-    | Expr::JSXFragment(_)
-    | Expr::TsInstantiation(_)
-    | Expr::PrivateName(_)
-    | Expr::OptChain(_)
-    | Expr::Invalid(_) => None,
+    Expression::LogicalExpression(_)
+    | Expression::ThisExpression(_)
+    | Expression::UnaryExpression(_)
+    | Expression::AssignmentExpression(_)
+    | Expression::StaticMemberExpression(_)
+    | Expression::ComputedMemberExpression(_)
+    | Expression::PrivateFieldExpression(_)
+    | Expression::Super(_)
+    | Expression::SequenceExpression(_)
+    | Expression::Identifier(_)
+    | Expression::TaggedTemplateExpression(_)
+    | Expression::ClassExpression(_)
+    | Expression::YieldExpression(_)
+    | Expression::ImportMeta(_)
+    | Expression::NewTarget(_)
+    | Expression::JSXElement(_)
+    | Expression::JSXFragment(_)
+    | Expression::TSInstantiationExpression(_)
+    | Expression::ChainExpression(_)
+    | Expression::ImportExpression(_)
+    | Expression::PrivateInExpression(_)
+    | Expression::V8IntrinsicExpression(_) => None,
   }
 }
 
 pub(crate) fn infer_simple_ts_type_from_init(
   module_info: &EsModuleInfo,
-  init: Option<&Expr>,
+  init: Option<&Expression>,
   is_const: bool,
 ) -> Option<TsTypeDef> {
   if let Some(init_expr) = init {
@@ -1875,43 +2201,50 @@ pub(crate) fn infer_simple_ts_type_from_init(
 
 fn infer_ts_type_from_arr_lit(
   module_info: &EsModuleInfo,
-  arr_lit: &ArrayLit,
+  arr_lit: &ArrayExpression,
   is_const: bool,
 ) -> Option<TsTypeDef> {
   let mut defs = Vec::new();
-  for expr in arr_lit.elems.iter().flatten() {
-    if expr.spread.is_none() {
-      if let Some(ts_type) =
-        infer_ts_type_from_expr(module_info, &expr.expr, is_const)
-      {
-        if !defs.contains(&ts_type) {
-          defs.push(ts_type);
+  for elem in &arr_lit.elements {
+    match elem {
+      ArrayExpressionElement::SpreadElement(spread) => {
+        // e.g.) const foo = [...bar, "baz"] as const;
+        if let Some(element_types) = infer_ts_types_from_spread_expr(
+          module_info,
+          &spread.argument,
+          is_const,
+        ) {
+          for ts_type in element_types {
+            if !defs.contains(&ts_type) {
+              defs.push(ts_type);
+            }
+          }
+        } else {
+          // the type of the spread element cannot be inferred and so will
+          // infer an any array.
+          return Some(TsTypeDef {
+            repr: "any[]".to_string(),
+            kind: TsTypeDefKind::Array(Box::new(TsTypeDef::keyword("any"))),
+          });
         }
-      } else {
-        // it is not a trivial type that can be inferred an so will infer an
-        // an any array.
-        return Some(TsTypeDef {
-          repr: "any[]".to_string(),
-          kind: TsTypeDefKind::Array(Box::new(TsTypeDef::keyword("any"))),
-        });
       }
-    } else {
-      // e.g.) const foo = [...bar, "baz"] as const;
-      if let Some(element_types) =
-        infer_ts_types_from_spread_expr(module_info, &expr.expr, is_const)
-      {
-        for ts_type in element_types {
+      ArrayExpressionElement::Elision(_) => continue,
+      _ => {
+        let expr = elem.to_expression();
+        if let Some(ts_type) =
+          infer_ts_type_from_expr(module_info, expr, is_const)
+        {
           if !defs.contains(&ts_type) {
             defs.push(ts_type);
           }
+        } else {
+          // it is not a trivial type that can be inferred an so will infer an
+          // an any array.
+          return Some(TsTypeDef {
+            repr: "any[]".to_string(),
+            kind: TsTypeDefKind::Array(Box::new(TsTypeDef::keyword("any"))),
+          });
         }
-      } else {
-        // the type of the spread element cannot be inferred and so will
-        // infer an any array.
-        return Some(TsTypeDef {
-          repr: "any[]".to_string(),
-          kind: TsTypeDefKind::Array(Box::new(TsTypeDef::keyword("any"))),
-        });
       }
     }
   }
@@ -1958,15 +2291,13 @@ fn infer_ts_type_from_spread_ident(
       ) => (var_decl, var_declarator),
       _ => return None,
     };
-    if let Pat::Ident(ident) = &var_declarator.name
-      && let Some(type_ann) = &ident.type_ann
-    {
-      return Some(TsTypeDef::new(module_info, &type_ann.type_ann));
+    if let Some(type_ann) = &var_declarator.type_annotation {
+      return Some(TsTypeDef::new(module_info, &type_ann.type_annotation));
     }
     infer_ts_type_from_expr(
       module_info,
-      var_declarator.init.as_deref()?,
-      var_decl.kind == VarDeclKind::Const,
+      var_declarator.init.as_ref()?,
+      var_decl.kind == VariableDeclarationKind::Const,
     )
   })
 }
@@ -1976,14 +2307,14 @@ fn infer_ts_type_from_spread_ident(
 /// spread expression and unwrapping its array or tuple element types.
 fn infer_ts_types_from_spread_expr(
   module_info: &EsModuleInfo,
-  expr: &Expr,
+  expr: &Expression,
   is_const: bool,
 ) -> Option<Vec<TsTypeDef>> {
   let ts_type = match expr {
-    Expr::Ident(ident) => {
+    Expression::Identifier(ident) => {
       // e.g.) const foo = ["a", "b"] as const;
       //       const bar = [...foo, "c"] as const;
-      let id = ident.to_id();
+      let id = identifier_reference_to_id(module_info, ident);
       let already_seen = SEEN_SPREAD_IDENTS.with(|seen| {
         let mut seen = seen.borrow_mut();
         if seen.contains(&id) {
@@ -2017,7 +2348,7 @@ fn infer_ts_types_from_spread_expr(
 
 fn infer_ts_type_from_arrow_expr(
   module_info: &EsModuleInfo,
-  expr: &ArrowExpr,
+  expr: &ArrowFunctionExpression,
 ) -> Option<TsTypeDef> {
   Some(TsTypeDef {
     kind: TsTypeDefKind::FnOrConstructor(Box::new(
@@ -2029,7 +2360,7 @@ fn infer_ts_type_from_arrow_expr(
 
 fn infer_ts_type_from_fn_expr(
   module_info: &EsModuleInfo,
-  expr: &FnExpr,
+  expr: &Function,
 ) -> Option<TsTypeDef> {
   Some(TsTypeDef {
     kind: TsTypeDefKind::FnOrConstructor(Box::new(
@@ -2039,67 +2370,26 @@ fn infer_ts_type_from_fn_expr(
   })
 }
 
-fn infer_ts_type_from_const_assertion(
-  module_info: &EsModuleInfo,
-  assertion: &TsConstAssertion,
-) -> Option<TsTypeDef> {
-  match &*assertion.expr {
-    Expr::Array(arr_lit) => {
-      // e.g.) const n = ["a", 1] as const;
-      infer_ts_type_from_arr_lit(module_info, arr_lit, true)
-    }
-    _ => infer_ts_type_from_expr(module_info, &assertion.expr, true),
-  }
-}
-
-fn infer_ts_type_from_lit(lit: &Lit, is_const: bool) -> Option<TsTypeDef> {
-  match lit {
-    Lit::Num(num) => {
-      if is_const {
-        Some(TsTypeDef::number_literal(num))
-      } else {
-        Some(TsTypeDef::number_with_repr("number"))
-      }
-    }
-    Lit::Str(str_) => {
-      if is_const && str_.value.len() < 100 {
-        Some(TsTypeDef::string_literal(str_))
-      } else {
-        Some(TsTypeDef::string_with_repr("string"))
-      }
-    }
-    Lit::Bool(bool_) => {
-      if is_const {
-        Some(TsTypeDef::bool_literal(bool_))
-      } else {
-        Some(TsTypeDef::bool_with_repr("boolean"))
-      }
-    }
-    Lit::BigInt(bigint_) => {
-      if is_const {
-        Some(TsTypeDef::bigint_literal(bigint_))
-      } else {
-        Some(TsTypeDef::bigint_with_repr("bigint"))
-      }
-    }
-    Lit::Regex(regex) => Some(TsTypeDef::regexp(regex.exp.to_string())),
-    Lit::Null(_null) => Some(TsTypeDef::keyword("null")),
-    Lit::JSXText(_) => None,
-  }
+fn is_const_assertion(ts_type: &TSType) -> bool {
+  matches!(
+    ts_type,
+    TSType::TSTypeReference(type_ref)
+      if matches!(&type_ref.type_name, TSTypeName::IdentifierReference(ident) if ident.name == "const")
+  )
 }
 
 fn infer_ts_type_from_new_expr(
   module_info: &EsModuleInfo,
-  new_expr: &NewExpr,
+  new_expr: &NewExpression,
 ) -> Option<TsTypeDef> {
-  match new_expr.callee.as_ref() {
-    Expr::Ident(ident) => Some(TsTypeDef {
-      repr: ident.sym.to_string(),
+  match &new_expr.callee {
+    Expression::Identifier(ident) => Some(TsTypeDef {
+      repr: ident.name.to_string(),
       kind: TsTypeDefKind::TypeRef(TsTypeRefDef {
-        type_params: new_expr.type_args.as_ref().map(|init| {
+        type_params: new_expr.type_arguments.as_ref().map(|init| {
           maybe_type_param_instantiation_to_type_defs(module_info, Some(init))
         }),
-        type_name: ident.sym.to_string(),
+        type_name: ident.name.to_string(),
         resolution: resolve_type_ref(module_info, ident),
       }),
     }),
@@ -2107,33 +2397,27 @@ fn infer_ts_type_from_new_expr(
   }
 }
 
-fn infer_ts_type_from_call_expr(call_expr: &CallExpr) -> Option<TsTypeDef> {
-  match &call_expr.callee {
-    Callee::Expr(expr) => {
-      if let Expr::Ident(ident) = expr.as_ref() {
-        let sym = ident.sym.to_string();
-        match sym.as_str() {
-          "Symbol" | "Number" | "String" | "BigInt" => {
-            Some(TsTypeDef::keyword_with_repr(
-              &sym.to_ascii_lowercase(),
-              &sym.clone(),
-            ))
-          }
-          "Date" => Some(TsTypeDef::string_with_repr(&sym)),
-          "RegExp" => Some(TsTypeDef::regexp(sym)),
-          _ => None,
-        }
-      } else {
-        None
-      }
+fn infer_ts_type_from_call_expr(
+  call_expr: &CallExpression,
+) -> Option<TsTypeDef> {
+  if let Expression::Identifier(ident) = &call_expr.callee {
+    let sym = ident.name.to_string();
+    match sym.as_str() {
+      "Symbol" | "Number" | "String" | "BigInt" => Some(
+        TsTypeDef::keyword_with_repr(&sym.to_ascii_lowercase(), &sym.clone()),
+      ),
+      "Date" => Some(TsTypeDef::string_with_repr(&sym)),
+      "RegExp" => Some(TsTypeDef::regexp(sym)),
+      _ => None,
     }
-    _ => None,
+  } else {
+    None
   }
 }
 
 fn infer_ts_type_from_obj(
   module_info: &EsModuleInfo,
-  obj: &ObjectLit,
+  obj: &ObjectExpression,
 ) -> Option<TsTypeDef> {
   let (methods, properties) = infer_ts_type_from_obj_inner(module_info, obj);
   if methods.is_empty() && properties.is_empty() {
@@ -2145,24 +2429,27 @@ fn infer_ts_type_from_obj(
 
 fn infer_ts_type_from_obj_inner(
   module_info: &EsModuleInfo,
-  obj: &ObjectLit,
+  obj: &ObjectExpression,
 ) -> (Vec<MethodDef>, Vec<PropertyDef>) {
   let mut methods = Vec::<MethodDef>::new();
   let mut properties = Vec::<PropertyDef>::new();
-  for obj_prop in &obj.props {
-    let Some(js_doc) = js_doc_for_range(module_info, &obj_prop.range()) else {
+  for obj_prop in &obj.properties {
+    let Some(js_doc) = js_doc_for_range(module_info, obj_prop.span()) else {
       continue;
     };
 
     match obj_prop {
-      PropOrSpread::Prop(prop) => match &**prop {
-        Prop::Shorthand(shorthand) => {
-          // TODO(@crowlKats) we should pass previous nodes and take the type
-          // from the previous symbol.
+      ObjectPropertyKind::ObjectProperty(prop) => {
+        if prop.shorthand {
+          let name = prop
+            .key
+            .static_name()
+            .map(|name| name.as_js_str().to_string_lossy())
+            .unwrap_or_else(|| "[UNSUPPORTED]".to_string());
           properties.push(PropertyDef {
-            name: shorthand.sym.to_string(),
+            name,
             js_doc,
-            location: get_location(module_info, shorthand.start()),
+            location: get_location(module_info, prop.span.start),
             params: vec![],
             readonly: false,
             computed: false,
@@ -2170,89 +2457,96 @@ fn infer_ts_type_from_obj_inner(
             ts_type: None,
             type_params: Box::new([]),
           });
-        }
-        Prop::KeyValue(kv) => {
-          properties.push(PropertyDef {
-            name: prop_name_to_string(module_info, &kv.key),
-            js_doc,
-            location: get_location(module_info, kv.start()),
-            params: vec![],
-            readonly: false,
-            computed: kv.key.is_computed(),
-            optional: false,
-            ts_type: infer_ts_type_from_expr(module_info, &kv.value, false),
-            type_params: Box::new([]),
-          });
-        }
-        Prop::Assign(_) => unreachable!("This is invalid for object literal!"),
-        Prop::Getter(getter) => {
-          let name = prop_name_to_string(module_info, &getter.key);
-          let computed = getter.key.is_computed();
-          let return_type = getter
-            .type_ann
-            .as_ref()
-            .map(|type_ann| TsTypeDef::new(module_info, &type_ann.type_ann));
+        } else if prop.kind == PropertyKind::Get {
+          let name = prop_name_to_string(module_info, &prop.key);
+          let computed = prop.key.static_name().is_none();
+          let return_type =
+            if let Expression::FunctionExpression(func) = &prop.value {
+              func.return_type.as_ref().map(|type_ann| {
+                TsTypeDef::new(module_info, &type_ann.type_annotation)
+              })
+            } else {
+              None
+            };
           methods.push(MethodDef {
             name,
             js_doc,
             kind: MethodKind::Getter,
-            location: get_location(module_info, getter.start()),
+            location: get_location(module_info, prop.span.start),
             params: vec![],
             computed,
             optional: false,
             return_type,
             type_params: Box::new([]),
           });
-        }
-        Prop::Setter(setter) => {
-          let name = prop_name_to_string(module_info, &setter.key);
-          let computed = setter.key.is_computed();
-          let param = pat_to_param_def(module_info, setter.param.as_ref());
+        } else if prop.kind == PropertyKind::Set {
+          let name = prop_name_to_string(module_info, &prop.key);
+          let computed = prop.key.static_name().is_none();
+          let params = if let Expression::FunctionExpression(func) = &prop.value
+          {
+            formal_params_to_param_defs(
+              module_info,
+              func.this_param.as_deref(),
+              &func.params,
+            )
+          } else {
+            vec![]
+          };
           methods.push(MethodDef {
             name,
             js_doc,
             kind: MethodKind::Setter,
-            location: get_location(module_info, setter.start()),
-            params: vec![param],
+            location: get_location(module_info, prop.span.start),
+            params,
             computed,
             optional: false,
             return_type: None,
             type_params: Box::new([]),
           });
-        }
-        Prop::Method(method) => {
-          let name = prop_name_to_string(module_info, &method.key);
-          let computed = method.key.is_computed();
-          let params = method
-            .function
-            .params
-            .iter()
-            .map(|param| param_to_param_def(module_info, param))
-            .collect();
-          let return_type = method
-            .function
-            .return_type
-            .as_ref()
-            .map(|type_ann| TsTypeDef::new(module_info, &type_ann.type_ann));
-          let type_params = maybe_type_param_decl_to_type_param_defs(
-            module_info,
-            method.function.type_params.as_deref(),
-          );
-          methods.push(MethodDef {
-            name,
+        } else if prop.method {
+          let name = prop_name_to_string(module_info, &prop.key);
+          let computed = prop.key.static_name().is_none();
+          if let Expression::FunctionExpression(func) = &prop.value {
+            let params = formal_params_to_param_defs(
+              module_info,
+              func.this_param.as_deref(),
+              &func.params,
+            );
+            let return_type = func.return_type.as_ref().map(|type_ann| {
+              TsTypeDef::new(module_info, &type_ann.type_annotation)
+            });
+            let type_params = maybe_type_param_decl_to_type_param_defs(
+              module_info,
+              func.type_parameters.as_deref(),
+            );
+            methods.push(MethodDef {
+              name,
+              js_doc,
+              kind: MethodKind::Method,
+              location: get_location(module_info, prop.span.start),
+              params,
+              computed,
+              optional: false,
+              return_type,
+              type_params,
+            });
+          }
+        } else {
+          properties.push(PropertyDef {
+            name: prop_name_to_string(module_info, &prop.key),
             js_doc,
-            kind: MethodKind::Method,
-            location: get_location(module_info, method.start()),
-            params,
-            computed,
+            location: get_location(module_info, prop.span.start),
+            params: vec![],
+            readonly: false,
+            computed: prop.key.static_name().is_none(),
             optional: false,
-            return_type,
-            type_params,
+            ts_type: infer_ts_type_from_expr(module_info, &prop.value, false),
+            type_params: Box::new([]),
           });
         }
-      },
-      PropOrSpread::Spread(spread) => {
-        if let Expr::Object(obj) = &*spread.expr {
+      }
+      ObjectPropertyKind::SpreadProperty(spread) => {
+        if let Expression::ObjectExpression(obj) = &spread.argument {
           let (spread_methods, spread_properties) =
             infer_ts_type_from_obj_inner(module_info, obj);
           methods.extend(spread_methods);
@@ -2266,11 +2560,11 @@ fn infer_ts_type_from_obj_inner(
 
 fn infer_ts_type_from_tpl(
   module_info: &EsModuleInfo,
-  tpl: &Tpl,
+  tpl: &TemplateLiteral,
   is_const: bool,
 ) -> TsTypeDef {
   let exprs = tpl
-    .exprs
+    .expressions
     .iter()
     .map(|expr| infer_ts_type_from_expr(module_info, expr, is_const))
     .collect::<Option<Vec<_>>>();
@@ -2299,11 +2593,11 @@ impl Display for TsTypeDef {
         write!(
           f,
           "{} {} {} ? {} : {}",
-          &*conditional.check_type,
+          *conditional.check_type,
           colors::magenta("extends"),
-          &*conditional.extends_type,
-          &*conditional.true_type,
-          &*conditional.false_type
+          *conditional.extends_type,
+          *conditional.true_type,
+          *conditional.false_type
         )
       }
       TsTypeDefKind::Infer(infer) => {
@@ -2329,14 +2623,14 @@ impl Display for TsTypeDef {
             ""
           }),
           SliceDisplayer::new(&fn_or_constructor.params, ", ", false),
-          &fn_or_constructor.ts_type,
+          fn_or_constructor.ts_type,
         )
       }
       TsTypeDefKind::IndexedAccess(indexed_access) => {
         write!(
           f,
           "{}[{}]",
-          &*indexed_access.obj_type, &*indexed_access.index_type
+          *indexed_access.obj_type, *indexed_access.index_type
         )
       }
       TsTypeDefKind::Intersection(intersection) => {
@@ -2447,7 +2741,7 @@ impl Display for TsTypeDef {
         )
       }
       TsTypeDefKind::TypeOperator(type_operator) => {
-        write!(f, "{} {}", type_operator.operator, &type_operator.ts_type)
+        write!(f, "{} {}", type_operator.operator, type_operator.ts_type)
       }
       TsTypeDefKind::TypeQuery(type_query) => {
         write!(f, "typeof {}", type_query)
@@ -2474,7 +2768,7 @@ impl Display for TsTypeDef {
 
 pub(crate) fn maybe_type_param_instantiation_to_type_defs(
   module_info: &EsModuleInfo,
-  maybe_type_param_instantiation: Option<&TsTypeParamInstantiation>,
+  maybe_type_param_instantiation: Option<&TSTypeParameterInstantiation>,
 ) -> Box<[TsTypeDef]> {
   if let Some(type_param_instantiation) = maybe_type_param_instantiation {
     type_param_instantiation
