@@ -483,10 +483,9 @@ impl<'a> DiagnosticsCollector<'a> {
             })
             // should never happen, but just in case
             .unwrap_or_else(|| Location {
-              filename: referenced_module
-                .specifier()
-                .to_string()
-                .into_boxed_str(),
+              filename: crate::node::shared_filename(
+                referenced_module.specifier().as_str(),
+              ),
               line: 0,
               col: 0,
               byte_index: 0,
@@ -579,7 +578,7 @@ impl<'a> DiagnosticsCollector<'a> {
 
   fn is_ignored(&mut self, diagnostic: &DocDiagnostic) -> bool {
     let filename = &diagnostic.location.filename;
-    if !self.ignore_directives.contains_key(filename) {
+    if !self.ignore_directives.contains_key(&**filename) {
       let directives = ModuleSpecifier::parse(filename)
         .ok()
         .and_then(|specifier| {
@@ -588,10 +587,12 @@ impl<'a> DiagnosticsCollector<'a> {
         .and_then(|module_info| module_info.esm())
         .map(parse_ignore_directives)
         .unwrap_or_default();
-      self.ignore_directives.insert(filename.clone(), directives);
+      self
+        .ignore_directives
+        .insert(filename.as_ref().into(), directives);
     }
 
-    self.ignore_directives[filename]
+    self.ignore_directives[&**filename]
       .is_ignored(diagnostic.location.line, &diagnostic.code())
   }
 

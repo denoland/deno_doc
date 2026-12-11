@@ -79,7 +79,8 @@ impl From<&DeclarationDef> for DocNodeKind {
 )]
 #[serde(rename_all = "camelCase")]
 pub struct Location {
-  pub filename: Box<str>,
+  #[serde(deserialize_with = "deserialize_filename")]
+  pub filename: Arc<str>,
   /// The 0-indexed display line.
   pub line: usize,
   /// The 0-indexed display column.
@@ -87,6 +88,24 @@ pub struct Location {
   #[serde(default)]
   /// The 0-indexed byte offset in the source text.
   pub byte_index: usize,
+}
+
+pub(crate) fn shared_filename(filename: &str) -> Arc<str> {
+  thread_local! {
+    static LAST_FILENAME: std::cell::RefCell<Option<Arc<str>>> =
+      const { std::cell::RefCell::new(None) };
+  }
+  LAST_FILENAME.with_borrow_mut(|last| match last {
+    Some(last) if &**last == filename => last.clone(),
+    _ => last.insert(filename.into()).clone(),
+  })
+}
+
+fn deserialize_filename<'de, D: serde::Deserializer<'de>>(
+  deserializer: D,
+) -> Result<Arc<str>, D::Error> {
+  let filename = std::borrow::Cow::<str>::deserialize(deserializer)?;
+  Ok(shared_filename(&filename))
 }
 
 impl Ord for Location {
@@ -144,13 +163,13 @@ pub struct Symbol {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "kind", content = "def", rename_all = "camelCase")]
 pub enum DeclarationDef {
-  Function(super::function::FunctionDef),
-  Variable(super::variable::VariableDef),
-  Enum(super::r#enum::EnumDef),
-  Class(super::class::ClassDef),
-  TypeAlias(super::type_alias::TypeAliasDef),
+  Function(Box<super::function::FunctionDef>),
+  Variable(Box<super::variable::VariableDef>),
+  Enum(Box<super::r#enum::EnumDef>),
+  Class(Box<super::class::ClassDef>),
+  TypeAlias(Box<super::type_alias::TypeAliasDef>),
   Namespace(NamespaceDef),
-  Interface(super::interface::InterfaceDef),
+  Interface(Box<super::interface::InterfaceDef>),
   Reference(ReferenceDef),
 }
 
@@ -236,7 +255,7 @@ impl Declaration {
       location,
       declaration_kind,
       js_doc,
-      def: DeclarationDef::Function(fn_def),
+      def: DeclarationDef::Function(Box::new(fn_def)),
     }
   }
 
@@ -250,7 +269,7 @@ impl Declaration {
       location,
       declaration_kind,
       js_doc,
-      def: DeclarationDef::Variable(var_def),
+      def: DeclarationDef::Variable(Box::new(var_def)),
     }
   }
 
@@ -264,7 +283,7 @@ impl Declaration {
       location,
       declaration_kind,
       js_doc,
-      def: DeclarationDef::Enum(enum_def),
+      def: DeclarationDef::Enum(Box::new(enum_def)),
     }
   }
 
@@ -278,7 +297,7 @@ impl Declaration {
       location,
       declaration_kind,
       js_doc,
-      def: DeclarationDef::Class(class_def),
+      def: DeclarationDef::Class(Box::new(class_def)),
     }
   }
 
@@ -292,7 +311,7 @@ impl Declaration {
       location,
       declaration_kind,
       js_doc,
-      def: DeclarationDef::TypeAlias(type_alias_def),
+      def: DeclarationDef::TypeAlias(Box::new(type_alias_def)),
     }
   }
 
@@ -320,7 +339,7 @@ impl Declaration {
       location,
       declaration_kind,
       js_doc,
-      def: DeclarationDef::Interface(interface_def),
+      def: DeclarationDef::Interface(Box::new(interface_def)),
     }
   }
 

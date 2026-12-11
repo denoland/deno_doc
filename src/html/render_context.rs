@@ -599,7 +599,7 @@ mod test {
     }
 
     fn resolve_source(&self, location: &Location) -> Option<String> {
-      Some(location.filename.clone().into_string())
+      Some(location.filename.to_string())
     }
 
     fn resolve_external_jsdoc_module(

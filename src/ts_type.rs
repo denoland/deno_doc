@@ -2189,7 +2189,8 @@ fn infer_ts_type_from_obj_inner(
           let name = prop_name_to_string(module_info, &getter.key);
           let computed = getter.key.is_computed();
           let return_type = getter
-            .type_ann
+            .function
+            .return_type
             .as_ref()
             .map(|type_ann| TsTypeDef::new(module_info, &type_ann.type_ann));
           methods.push(MethodDef {
@@ -2207,7 +2208,8 @@ fn infer_ts_type_from_obj_inner(
         Prop::Setter(setter) => {
           let name = prop_name_to_string(module_info, &setter.key);
           let computed = setter.key.is_computed();
-          let param = pat_to_param_def(module_info, setter.param.as_ref());
+          let param =
+            pat_to_param_def(module_info, &setter.function.params[0].pat);
           methods.push(MethodDef {
             name,
             js_doc,
