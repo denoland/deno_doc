@@ -8,7 +8,7 @@ use crate::ts_type::TsTypeDef;
 use crate::ts_type_param::TsTypeParamDef;
 use crate::ts_type_param::maybe_type_param_decl_to_type_param_defs;
 use crate::util::swc::is_false;
-use deno_ast::swc::ast::BlockStmtOrExpr;
+use deno_ast::swc::ast::ArrowFunctionBody;
 use deno_ast::swc::ast::ReturnStmt;
 use deno_ast::swc::ast::Stmt;
 use deno_graph::symbols::EsModuleInfo;
@@ -106,7 +106,7 @@ pub fn arrow_to_function_def(
     // arrows always return their expression, so no return type is inferred.
     None
       if !arrow.is_generator
-        && matches!(&*arrow.body, BlockStmtOrExpr::BlockStmt(block)
+        && matches!(&*arrow.body, ArrowFunctionBody::FunctionBody(block)
           if get_return_stmt_with_arg_from_stmts(&block.stmts).is_none()) =>
     {
       Some(inferred_void_return_type(arrow.is_async))
