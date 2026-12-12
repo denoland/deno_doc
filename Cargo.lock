@@ -735,8 +735,7 @@ dependencies = [
 [[package]]
 name = "deno_graph"
 version = "0.112.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "074aaaddec5226b54555fefcba4be5510320250844726ecd7bff92da77afcd2b"
+source = "git+https://github.com/denoland/deno_graph?branch=perf-export-lookup#8c446493f3df5b50917c932688787ed693b09aff"
 dependencies = [
  "async-trait",
  "boxed_error",

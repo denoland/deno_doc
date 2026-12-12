@@ -86,3 +86,6 @@ codegen-units = 1
 incremental = true
 lto = true
 opt-level = "s"
+
+[patch.crates-io]
+deno_graph = { git = "https://github.com/denoland/deno_graph", branch = "perf-export-lookup" }
