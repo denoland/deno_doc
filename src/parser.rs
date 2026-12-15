@@ -351,20 +351,16 @@ impl<'a> DocParser<'a> {
     match module {
       Module::Js(_) | Module::Json(_) | Module::Wasm(_) => {
         let module_info = self.get_module_info(module.specifier())?;
-        let exports = module_info.exports(&self.root_symbol);
         if name_path.is_empty() {
           return Ok(Some(None));
         }
         let root_name = name_path.remove(0);
-        let Some((mut export_name, export)) = exports
-          .resolved
-          .iter()
-          .find(|(name, _)| &&root_name == name)
+        let Some(export) =
+          module_info.resolve_export(&self.root_symbol, &root_name)
         else {
           return Ok(Some(None));
         };
-
-        let export = export.as_resolved_export();
+        let mut export_name = &root_name;
         let mut export_symbol = export.module.symbol(export.symbol_id).unwrap();
 
         let mut definitions = self
