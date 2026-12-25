@@ -8,6 +8,8 @@ export function greet(name: string): string {
 }
 
 /** Wraps a tag. */
-export function wrap(tag: string = "<form id='source-default'></form>"): string {
+export function wrap(
+  tag: string = "<form id='source-default'></form>",
+): string {
   return tag;
 }
