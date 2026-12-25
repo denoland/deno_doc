@@ -145,6 +145,7 @@ pub(crate) fn render_param_doc_entries(
 
       if let Some(default) = &default
         && default.deref() != "[UNSUPPORTED]" {
+          let default = html_escape::encode_text(default.deref());
           ts_type = format!(r#"{ts_type}<span><span class="font-normal"> = </span>{default}</span>"#);
         }
 

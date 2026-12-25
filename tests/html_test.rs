@@ -580,6 +580,42 @@ async fn html_doc_destructured_params() {
 }
 
 #[tokio::test]
+async fn html_doc_escapes_param_defaults() {
+  let ctx = GenerateCtx::create_basic(
+    GenerateOptions {
+      package_name: None,
+      main_entrypoint: None,
+      href_resolver: Arc::new(EmptyResolver),
+      usage_composer: Some(Arc::new(EmptyResolver)),
+      rewrite_map: None,
+      category_docs: None,
+      disable_search: false,
+      symbol_redirect_map: None,
+      default_symbol_map: None,
+      markdown_renderer: comrak::create_renderer(None, None, None),
+      markdown_stripper: Arc::new(comrak::strip),
+      head_inject: None,
+      id_prefix: None,
+      diff_only: false,
+      symbol_listing_limit: None,
+    },
+    get_files("escaped_markup").await,
+    None,
+  )
+  .unwrap();
+  let files = generate(ctx).unwrap();
+
+  for (file, id) in [
+    ("./~/greet.html", "jsdoc-default"),
+    ("./~/wrap.html", "source-default"),
+  ] {
+    let html = files.get(file).unwrap();
+    assert!(!html.contains("<form"), "{html}");
+    assert!(html.contains(id), "{html}");
+  }
+}
+
+#[tokio::test]
 async fn html_doc_deprecated_listing() {
   let ctx = GenerateCtx::create_basic(
     GenerateOptions {

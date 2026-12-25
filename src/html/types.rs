@@ -716,7 +716,7 @@ fn type_param_summary(
 
   format!(
     r#"<span><span class="td-tp">{}</span>{constraint}{default}</span>"#,
-    type_param.name,
+    html_escape::encode_text(&type_param.name),
   )
 }
 
