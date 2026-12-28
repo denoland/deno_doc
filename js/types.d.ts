@@ -260,6 +260,7 @@ export type JsDocTagKind =
   | "property"
   | "protected"
   | "readonly"
+  | "remarks"
   | "return"
   | "tags"
   | "template"
@@ -305,7 +306,7 @@ export interface JsDocTagDoc extends JsDocTagBase {
 }
 
 export interface JsDocTagDocRequired extends JsDocTagBase {
-  kind: "category" | "example" | "see";
+  kind: "category" | "example" | "remarks" | "see";
   doc: string;
 }
 

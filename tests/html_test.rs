@@ -2810,3 +2810,67 @@ export namespace Util {
     "namespace member of an internal file is not linked to the aliased re-export: {g}"
   );
 }
+
+#[tokio::test]
+async fn html_remarks_tag() {
+  let source = r#"
+/**
+ * Summarizes the function.
+ *
+ * @remarks
+ * These are **detailed remarks**.
+ *
+ * - First detail
+ * - Second detail
+ *
+ * @param value The source value.
+ */
+export function example(value: number): number {
+  return value;
+}
+
+/**
+ * @remarks This symbol has remarks without a summary.
+ */
+export const onlyRemarks = 1;
+"#;
+
+  let ctx = GenerateCtx::create_basic(
+    GenerateOptions {
+      package_name: None,
+      main_entrypoint: None,
+      href_resolver: Arc::new(EmptyResolver),
+      usage_composer: Some(Arc::new(EmptyResolver)),
+      rewrite_map: None,
+      category_docs: None,
+      disable_search: false,
+      symbol_redirect_map: None,
+      default_symbol_map: None,
+      markdown_renderer: comrak::create_renderer(None, None, None),
+      markdown_stripper: Arc::new(comrak::strip),
+      head_inject: None,
+      id_prefix: None,
+      diff_only: false,
+      symbol_listing_limit: None,
+    },
+    parse_source(source).await,
+    None,
+  )
+  .unwrap();
+
+  let files = generate(ctx).unwrap();
+  let page = files.get("./~/example.html").unwrap();
+  assert!(page.contains("Summarizes the function."));
+  assert!(page.contains("<strong>detailed remarks</strong>"));
+  assert!(page.contains("<li>First detail</li>"));
+  assert!(page.contains("<li>Second detail</li>"));
+  assert!(page.contains("The source value."));
+
+  let page = files.get("./~/onlyRemarks.html").unwrap();
+  assert!(page.contains("This symbol has remarks without a summary."));
+
+  let listing = files.get("./all_symbols.html").unwrap();
+  assert!(listing.contains("Summarizes the function."));
+  assert!(!listing.contains("detailed remarks"));
+  assert!(!listing.contains("This symbol has remarks without a summary."));
+}

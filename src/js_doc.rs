@@ -19,7 +19,7 @@ lazy_static! {
   /// @tag maybe_value
   static ref JS_DOC_TAG_WITH_MAYBE_VALUE_RE: Regex = Regex::new(r"(?s)^\s*@(deprecated|module)(?:\s+(.+))?").unwrap();
   /// @tag value
-  static ref JS_DOC_TAG_WITH_VALUE_RE: Regex = Regex::new(r"(?s)^\s*@(category|group|see|example|tags|since|priority|summary|description)(?:\s+(.+))").unwrap();
+  static ref JS_DOC_TAG_WITH_VALUE_RE: Regex = Regex::new(r"(?s)^\s*@(category|group|see|example|tags|since|priority|summary|remarks|description)(?:\s+(.+))").unwrap();
   /// @tag name maybe_value
   static ref JS_DOC_TAG_NAMED_WITH_MAYBE_VALUE_RE: Regex = Regex::new(r"(?s)^\s*@(callback|template|typeparam|typeParam|event|fires|emits|listens)\s+([a-zA-Z_$]\S*)(?:\s+(?:-\s+)?(.+))?").unwrap();
   /// @tag {type} name maybe_value
@@ -418,7 +418,7 @@ impl JsDoc {
           };
 
           // certain tags, we want to preserve any leading whitespace
-          if matches!(current_tag_name, "example") {
+          if matches!(current_tag_name, "example" | "remarks") {
             current_tag.push_str(line.trim_end());
           } else {
             current_tag.push_str(line.trim());
@@ -649,6 +649,10 @@ pub enum JsDocTag {
     #[serde(default)]
     doc: Box<str>,
   },
+  /// `@remarks comment`
+  Remarks {
+    doc: Box<str>,
+  },
   /// `@since version`
   Since {
     doc: Box<str>,
@@ -790,6 +794,7 @@ impl JsDocTag {
         "see" => Self::See { doc },
         "since" => Self::Since { doc },
         "summary" => Self::Summary { doc },
+        "remarks" => Self::Remarks { doc },
         "priority" => {
           let Ok(priority) = doc.parse() else {
             return Self::Unsupported {
@@ -1427,6 +1432,22 @@ const a = "a";
         }]
       })
     );
+  }
+
+  #[test]
+  fn test_js_doc_remarks_tag() {
+    let js_doc = parse_jsdoc(
+      "Brief summary.\n@remarks\nAdditional detail.\n\n- A list item\n  - A nested item\n@param x - A parameter",
+    );
+    assert_eq!(js_doc.doc.as_deref(), Some("Brief summary."));
+    assert_eq!(
+      serde_json::to_value(&js_doc.tags[0]).unwrap(),
+      serde_json::json!({
+        "kind": "remarks",
+        "doc": "Additional detail.\n\n- A list item\n  - A nested item"
+      })
+    );
+    assert!(matches!(&js_doc.tags[1], JsDocTag::Param { .. }));
   }
 
   #[test]
