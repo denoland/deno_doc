@@ -475,6 +475,10 @@ impl DocPrinter<'_> {
         writeln!(w, "{}@{}", Indent(indent), colors::magenta("summary"))?;
         self.format_jsdoc_tag_doc(w, doc, indent)
       }
+      JsDocTag::Remarks { doc } => {
+        writeln!(w, "{}@{}", Indent(indent), colors::magenta("remarks"))?;
+        self.format_jsdoc_tag_doc(w, doc, indent)
+      }
       JsDocTag::Priority { priority } => {
         writeln!(
           w,

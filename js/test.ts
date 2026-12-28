@@ -184,3 +184,32 @@ Deno.test({
     assertEquals(Object.keys(files).length, 55);
   },
 });
+
+Deno.test({
+  name: "doc() - remarks tag",
+  async fn() {
+    const entrypoint = "https://example.com/remarks.ts";
+    const records = await doc([entrypoint], {
+      load(specifier) {
+        return Promise.resolve({
+          kind: "module",
+          specifier,
+          content: `
+/**
+ * Short summary.
+ * @remarks
+ * Extra details.
+ */
+export const example = 1;`,
+        });
+      },
+    });
+
+    const jsDoc = records[entrypoint].symbols[0].declarations[0].jsDoc;
+    assert(jsDoc);
+    assertEquals(jsDoc.doc, "Short summary.");
+    const remarks = jsDoc.tags?.find((tag) => tag.kind === "remarks");
+    assert(remarks && "doc" in remarks);
+    assertEquals(remarks.doc, "Extra details.");
+  },
+});

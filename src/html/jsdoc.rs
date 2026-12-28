@@ -279,17 +279,29 @@ pub(crate) fn jsdoc_body_to_html(
         no_toc: false,
       },
     )
-  } else if let Some(doc) = js_doc.doc.as_deref() {
+  } else {
+    let mut body = js_doc.doc.as_deref().map(Cow::Borrowed);
+    if !summary {
+      for tag in &js_doc.tags {
+        if let JsDocTag::Remarks { doc } = tag {
+          if let Some(body) = &mut body {
+            let body = body.to_mut();
+            body.push_str("\n\n");
+            body.push_str(doc);
+          } else {
+            body = Some(Cow::Borrowed(doc));
+          }
+        }
+      }
+    }
     markdown_to_html(
       ctx,
-      doc,
+      body.as_deref()?,
       MarkdownToHTMLOptions {
         title_only: summary,
         no_toc: false,
       },
     )
-  } else {
-    None
   }
 }
 
