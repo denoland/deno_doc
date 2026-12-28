@@ -61,7 +61,7 @@ a {
   @apply space-y-0.5 text-sm leading-4;
 
   .type {
-    @apply text-stone-400 italic dark:text-stone-500;
+    @apply text-stone-600 italic dark:text-stone-400;
   }
 }
 
@@ -285,7 +285,7 @@ a {
       }
 
       ul {
-        @apply ml-3.5 space-y-2 text-gray-1 text-[0.8rem] leading-none
+        @apply ml-3.5 space-y-2 text-stone-600 text-[0.8rem] leading-none
           dark:text-gray-400;
 
         li {

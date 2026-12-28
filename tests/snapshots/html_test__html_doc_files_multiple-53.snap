@@ -121,7 +121,7 @@ expression: files.get(file_name).unwrap()
       <div class="symbolTitle">
         <div>
           <div class="text-2xl leading-none break-all">
-            <span class="text-Function">function</span>&nbsp;<span class="font-bold">Testing.x</span>
+            <span class="text-FunctionText dark:text-FunctionDark">function</span>&nbsp;<span class="font-bold">Testing.x</span>
           </div></div></div><div><div class="mt-3 space-y-8"><div class="scroll-mt-16" id="function_x_0">
       <code class="anchorable text-base break-words"><a href="#function_x_0" class="anchor" aria-label="Anchor" tabIndex="-1"><svg
   width="16"

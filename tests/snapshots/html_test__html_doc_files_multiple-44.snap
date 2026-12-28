@@ -121,7 +121,7 @@ expression: files.get(file_name).unwrap()
       <div class="symbolTitle">
         <div>
           <div class="text-2xl leading-none break-all">
-            <span class="text-Property">property</span>&nbsp;<span class="font-bold">Hello.test</span>
+            <span class="text-PropertyText dark:text-PropertyDark">property</span>&nbsp;<span class="font-bold">Hello.test</span>
           </div></div></div><div><div class="space-y-7" id=""><div class="markdown"><p>Some docs</p>
 </div><section class="section"  id="type"><div>
       <h2 class="anchorable mb-1"><a href="#type" class="anchor" aria-label="Anchor" tabIndex="-1"><svg

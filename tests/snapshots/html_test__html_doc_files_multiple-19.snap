@@ -120,7 +120,7 @@ expression: files.get(file_name).unwrap()
       <div class="symbolTitle">
         <div>
           <div class="text-2xl leading-none break-all">
-            <span class="text-Enum">enum</span>&nbsp;<span class="font-bold">Enum2</span>
+            <span class="text-EnumText dark:text-EnumDark">enum</span>&nbsp;<span class="font-bold">Enum2</span>
           </div></div></div><div><div class="space-y-7" id=""><div class="markdown"><p>the description</p>
 </div><section class="section"  id="members"><div>
       <h2 class="anchorable mb-1"><a href="#members" class="anchor" aria-label="Anchor" tabIndex="-1"><svg

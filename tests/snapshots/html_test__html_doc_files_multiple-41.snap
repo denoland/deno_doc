@@ -120,7 +120,7 @@ expression: files.get(file_name).unwrap()
       <div class="symbolTitle">
         <div>
           <div class="text-2xl leading-none break-all">
-            <span class="text-Interface">interface</span>&nbsp;<span class="font-bold">Hello</span>
+            <span class="text-InterfaceText dark:text-InterfaceDark">interface</span>&nbsp;<span class="font-bold">Hello</span>
           </div></div></div><div><div class="space-y-7" id=""><section class="section"  id="type-parameters"><div>
       <h2 class="anchorable mb-1"><a href="#type-parameters" class="anchor" aria-label="Anchor" tabIndex="-1"><svg
   width="16"
