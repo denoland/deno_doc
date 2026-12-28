@@ -17,7 +17,7 @@ const extraColors = {
   "Enum": "#22ABB0",
   "EnumDark": "#3fced1",
   "Interface": "#D2A064",
-  "InterfaceDark": "#bb733b",
+  "InterfaceDark": "#e1a877",
   "TypeAlias": "#A4478C",
   "TypeAliasDark": "#dd95cc",
   "Namespace": "#D25646",
@@ -36,6 +36,19 @@ const extraColors = {
   "other": "#57534E", // stone 600
 };
 
+// Keep the original badge tints while using darker text in the light theme.
+const lightSymbolText = {
+  "FunctionText": "#1757cf",
+  "MethodText": "#1757cf",
+  "VariableText": "#683fb1",
+  "PropertyText": "#683fb1",
+  "ClassText": "#14672d",
+  "EnumText": "#12686a",
+  "InterfaceText": "#875311",
+  "TypeAliasText": "#883573",
+  "NamespaceText": "#a03629",
+};
+
 export default {
   content: [
     "./src/html/**/*.rs",
@@ -43,6 +56,9 @@ export default {
   ],
   darkMode: "class",
   safelist: [
+    {
+      pattern: new RegExp(`^text-(${Object.keys(lightSymbolText).join("|")})$`),
+    },
     {
       pattern: new RegExp(`^text-(${Object.keys(extraColors).join("|")})$`),
       variants: ["dark"],
@@ -63,12 +79,10 @@ export default {
     extend: {
       colors: {
         ...extraColors,
+        ...lightSymbolText,
         "contextLink": "#0E6590",
         "contextLinkDark": "#86d3f3",
         backgroundDark: "#121417",
-        gray: {
-          1: "#868789",
-        },
       },
       borderWidth: {
         "1.5": "1.5px",

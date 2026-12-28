@@ -120,7 +120,7 @@ expression: files.get(file_name).unwrap()
       <div class="symbolTitle">
         <div>
           <div class="text-2xl leading-none break-all">
-            <span class="text-Variable">variable</span>&nbsp;<span class="font-bold">someVariable</span>
+            <span class="text-VariableText dark:text-VariableDark">variable</span>&nbsp;<span class="font-bold">someVariable</span>
           </div></div></div><div><div class="space-y-7" id=""></div>
 </div>
     </article></main>

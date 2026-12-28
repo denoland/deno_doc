@@ -120,7 +120,7 @@ expression: files.get(file_name).unwrap()
       <div class="symbolTitle">
         <div>
           <div class="text-2xl leading-none break-all">
-            <span class="text-Class">class</span>&nbsp;<span class="font-bold">Foobar</span>
+            <span class="text-ClassText dark:text-ClassDark">class</span>&nbsp;<span class="font-bold">Foobar</span>
           </div><div class="symbolSubtitle"></div></div></div><div><div class="space-y-7" id=""><div class="markdown"><pre class="highlight"><code class="language-ts">// This code block is ignored when getting the title of this doc
 const foobar = new Foobar();
 </code><button class="copyButton" data-copy="// This code block is ignored when getting the title of this doc
