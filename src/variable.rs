@@ -186,7 +186,7 @@ fn get_vars_from_array_destructuring(
   _module_info: &EsModuleInfo,
 ) {
   for (i, elem) in arr.elements.iter().enumerate() {
-    let Some(elem) = elem else {
+    let Some(elem) = elem.as_binding_pattern() else {
       continue;
     };
 

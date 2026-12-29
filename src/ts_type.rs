@@ -2457,56 +2457,61 @@ fn infer_ts_type_from_obj_inner(
             ts_type: None,
             type_params: Box::new([]),
           });
-        } else if prop.kind == PropertyKind::Get {
-          let name = prop_name_to_string(module_info, &prop.key);
-          let computed = prop.key.static_name().is_none();
-          let return_type =
-            if let Expression::FunctionExpression(func) = &prop.value {
-              func.return_type.as_ref().map(|type_ann| {
-                TsTypeDef::new(module_info, &type_ann.type_annotation)
-              })
-            } else {
-              None
-            };
-          methods.push(MethodDef {
-            name,
+        } else {
+          properties.push(PropertyDef {
+            name: prop_name_to_string(module_info, &prop.key),
             js_doc,
-            kind: MethodKind::Getter,
             location: get_location(module_info, prop.span.start),
             params: vec![],
-            computed,
+            readonly: false,
+            computed: prop.key.static_name().is_none(),
             optional: false,
-            return_type,
+            ts_type: infer_ts_type_from_expr(module_info, &prop.value, false),
             type_params: Box::new([]),
           });
-        } else if prop.kind == PropertyKind::Set {
-          let name = prop_name_to_string(module_info, &prop.key);
-          let computed = prop.key.static_name().is_none();
-          let params = if let Expression::FunctionExpression(func) = &prop.value
-          {
-            formal_params_to_param_defs(
+        }
+      }
+      ObjectPropertyKind::MethodProperty(method) => {
+        let name = prop_name_to_string(module_info, &method.key);
+        let computed = method.key.static_name().is_none();
+        let func = &method.value;
+        let location = get_location(module_info, method.span.start);
+        match method.kind {
+          ObjectMethodKind::Get => {
+            let return_type = func.return_type.as_ref().map(|type_ann| {
+              TsTypeDef::new(module_info, &type_ann.type_annotation)
+            });
+            methods.push(MethodDef {
+              name,
+              js_doc,
+              kind: MethodKind::Getter,
+              location,
+              params: vec![],
+              computed,
+              optional: false,
+              return_type,
+              type_params: Box::new([]),
+            });
+          }
+          ObjectMethodKind::Set => {
+            let params = formal_params_to_param_defs(
               module_info,
               func.this_param.as_deref(),
               &func.params,
-            )
-          } else {
-            vec![]
-          };
-          methods.push(MethodDef {
-            name,
-            js_doc,
-            kind: MethodKind::Setter,
-            location: get_location(module_info, prop.span.start),
-            params,
-            computed,
-            optional: false,
-            return_type: None,
-            type_params: Box::new([]),
-          });
-        } else if prop.method {
-          let name = prop_name_to_string(module_info, &prop.key);
-          let computed = prop.key.static_name().is_none();
-          if let Expression::FunctionExpression(func) = &prop.value {
+            );
+            methods.push(MethodDef {
+              name,
+              js_doc,
+              kind: MethodKind::Setter,
+              location,
+              params,
+              computed,
+              optional: false,
+              return_type: None,
+              type_params: Box::new([]),
+            });
+          }
+          ObjectMethodKind::Method => {
             let params = formal_params_to_param_defs(
               module_info,
               func.this_param.as_deref(),
@@ -2523,7 +2528,7 @@ fn infer_ts_type_from_obj_inner(
               name,
               js_doc,
               kind: MethodKind::Method,
-              location: get_location(module_info, prop.span.start),
+              location,
               params,
               computed,
               optional: false,
@@ -2531,18 +2536,6 @@ fn infer_ts_type_from_obj_inner(
               type_params,
             });
           }
-        } else {
-          properties.push(PropertyDef {
-            name: prop_name_to_string(module_info, &prop.key),
-            js_doc,
-            location: get_location(module_info, prop.span.start),
-            params: vec![],
-            readonly: false,
-            computed: prop.key.static_name().is_none(),
-            optional: false,
-            ts_type: infer_ts_type_from_expr(module_info, &prop.value, false),
-            type_params: Box::new([]),
-          });
         }
       }
       ObjectPropertyKind::SpreadProperty(spread) => {

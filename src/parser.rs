@@ -18,9 +18,9 @@ use deno_ast::oxc::ast::ast::ImportDeclarationSpecifier;
 use deno_ast::oxc::ast::ast::MethodDefinitionKind;
 use deno_ast::oxc::ast::ast::ModuleExportName;
 use deno_ast::oxc::ast::ast::ObjectExpression;
+use deno_ast::oxc::ast::ast::ObjectMethodKind;
 use deno_ast::oxc::ast::ast::ObjectPropertyKind;
 use deno_ast::oxc::ast::ast::PropertyKey;
-use deno_ast::oxc::ast::ast::PropertyKind;
 use deno_ast::oxc::ast::ast::Statement;
 use deno_ast::oxc::ast::ast::TSEnumDeclaration as TsEnumDecl;
 use deno_ast::oxc::ast::ast::TSInterfaceDeclaration;
@@ -1420,11 +1420,11 @@ impl<'a> DocParser<'a> {
     let members = object_lit_members(obj)?;
     let mut elements = Vec::with_capacity(members.len());
     let mut has_ident_member = false;
-    for (name, prop, member) in members {
-      let Some(js_doc) = js_doc_for_range(module_info, prop.span) else {
+    for (name, span, member) in members {
+      let Some(js_doc) = js_doc_for_range(module_info, span) else {
         continue;
       };
-      let location = get_location(module_info, prop.span.start);
+      let location = get_location(module_info, span.start);
       let declarations = match member {
         ObjectLitMember::Ident(ident) => {
           let symbol = module_info
@@ -1434,7 +1434,7 @@ impl<'a> DocParser<'a> {
             module_info,
             symbol,
             &name,
-            &prop.span,
+            &span,
           );
           if declarations.is_empty() {
             vec![Declaration::variable(
@@ -2654,13 +2654,7 @@ enum ObjectLitMember<'a> {
 
 fn object_lit_members<'a>(
   obj: &'a ObjectExpression<'a>,
-) -> Option<
-  Vec<(
-    String,
-    &'a deno_ast::oxc::ast::ast::ObjectProperty<'a>,
-    ObjectLitMember<'a>,
-  )>,
-> {
+) -> Option<Vec<(String, Span, ObjectLitMember<'a>)>> {
   fn prop_name(key: &PropertyKey) -> Option<String> {
     match key {
       PropertyKey::StaticIdentifier(ident) => Some(ident.name.to_string()),
@@ -2674,21 +2668,28 @@ fn object_lit_members<'a>(
   obj
     .properties
     .iter()
-    .map(|obj_prop| {
-      let ObjectPropertyKind::ObjectProperty(prop) = obj_prop else {
-        return None;
-      };
-      if prop.kind != PropertyKind::Init || prop.key.is_computed() {
-        return None;
-      }
-      let member = match &prop.value {
-        Expression::Identifier(ident) => ObjectLitMember::Ident(ident),
-        Expression::FunctionExpression(function) if prop.method => {
-          ObjectLitMember::Method(function)
+    .map(|obj_prop| match obj_prop {
+      ObjectPropertyKind::ObjectProperty(prop) => {
+        if prop.key.is_computed() {
+          return None;
         }
-        expr => ObjectLitMember::Expr(expr),
-      };
-      Some((prop_name(&prop.key)?, &**prop, member))
+        let member = match &prop.value {
+          Expression::Identifier(ident) => ObjectLitMember::Ident(ident),
+          expr => ObjectLitMember::Expr(expr),
+        };
+        Some((prop_name(&prop.key)?, prop.span, member))
+      }
+      ObjectPropertyKind::MethodProperty(method) => {
+        if method.kind != ObjectMethodKind::Method || method.key.is_computed() {
+          return None;
+        }
+        Some((
+          prop_name(&method.key)?,
+          method.span,
+          ObjectLitMember::Method(&method.value),
+        ))
+      }
+      ObjectPropertyKind::SpreadProperty(_) => None,
     })
     .collect()
 }

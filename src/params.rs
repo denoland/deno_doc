@@ -274,7 +274,7 @@ fn array_pat_to_param_def(
     .iter()
     .map(|elem| {
       elem
-        .as_ref()
+        .as_binding_pattern()
         .map(|e| binding_pat_to_param_def(module_info, e, None))
     })
     .collect::<Vec<Option<_>>>();
